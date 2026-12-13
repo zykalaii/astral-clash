@@ -5597,11 +5597,8 @@ function updateFighter(f,dt){
       bubbleFx(f.x,f.y-80,2,'#86b34b','#c2e595',24,95);
       if(f.hp<=0&&f.rotSrc)KO(f,f.rotSrc);
     }
-    /* 腐蚀层的持续表现：身上一直有泡在冒，脚下绿环随层数变大变亮。
-       层数越多，「这个人快烂掉了」这件事越看得见。 */
+    /* 腐蚀层只保留身上毒泡与微粒，不再在目标脚下生成绿色波动圈。 */
     if(Math.random()<.22)bubbleFx(f.x,f.y-92,1,'#9dff3e','#e8ffb8',26,110);
-    if(Math.random()<.10)
-      ringFx(f.x,GROUND-4,'#9dff3e',40+Math.min(120,f.rot*9),.4,2,.14);
     if(Math.random()<.09)P({x:f.x+rnd(-24,24),y:f.y-rnd(10,140),
       vx:rnd(-18,18),vy:rnd(-90,-30),g:-30,drag:1.1,
       life:rnd(.3,.6),size:rnd(1.8,4),
@@ -8388,8 +8385,10 @@ function renderFighter(f,opt){
   g.fillStyle='rgba(16,22,36,.88)';g.beginPath();
   g.moveTo(-12,-147);g.lineTo(14,-147);g.lineTo(13,-139);g.lineTo(-11,-139);g.closePath();g.fill();
   g.fillStyle='rgba(255,255,255,.22)';g.fillRect(-10,-146,17,2);
-  g.fillStyle=c.armor;g.beginPath();g.moveTo(-16,-142);
-  g.quadraticCurveTo(2,-170,20,-142);g.lineTo(16,-136);g.lineTo(-14,-136);g.closePath();g.fill();
+  /* 完整上半盔：与头部同心并放大 1px，顶部和两侧都实际盖住皮肤；
+     下沿仍停在 -136，保留下半张脸与固定横条眼。 */
+  g.fillStyle=c.armor;g.beginPath();g.moveTo(-16,-140);
+  g.arc(2,-140,18,Math.PI,0);g.lineTo(20,-136);g.lineTo(-16,-136);g.closePath();g.fill();
   /* 所有角色沿用烈的固定横条眼，眼条只读位置，不跟随表情偏移。 */
   g.fillStyle=c.color2;g.fillRect(-10,-146,25,3);
   if(c.id==='yue'){
@@ -10509,6 +10508,15 @@ function drawHUD(){
     for(var i=0;i<2;i++){
       var f=fighters[i];
       g.textAlign='center';g.font='800 13px system-ui';
+      /* 岳的护盾秒数跟随本人，放在护罩上方；蓄力条与眩晕标志另有独立位置。 */
+      if(f.c.id==='yue'&&f.shield>0){
+        var shieldTime=Math.max(0,f.shieldT||0);
+        g.font='900 14px system-ui';
+        g.fillStyle=shieldTime<=3?'#ffd58a':'#a4ffcb';
+        g.shadowColor='rgba(0,0,0,.9)';g.shadowBlur=6;
+        g.fillText(shieldTime.toFixed(1)+' 秒',f.x,f.y-190);
+        g.shadowBlur=0;
+      }
       if(f.state==='downed'){
         g.fillStyle='rgba(255,255,255,.2)';g.fillRect(f.x-50,f.y-180,100,5);
         g.fillStyle='#ffd58a';g.fillRect(f.x-50,f.y-180,100*clamp(f.downT/1.25,0,1),5);

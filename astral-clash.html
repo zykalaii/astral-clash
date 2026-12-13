@@ -16,7 +16,7 @@
 <script>
 /* ================================================================
    星烬对决 · ASTRAL CLASH
-   七名斗士 / 四段普攻 / 独立技能体系 / 本地双人与 AI 对战
+   八名斗士 / 四段普攻 / 独立技能体系 / 本地双人与 AI 对战
    ================================================================ */
 var cv=document.getElementById('cv'),g=cv.getContext('2d',{alpha:true,desynchronized:true});
 try{
@@ -40,7 +40,7 @@ var K=2,BATTLE_K=1,FK=1,GRAD={},SHC={},KINIT=false,qualityFight=null;
    结果：每帧固定成本 = 3 次 drawImage，特效数量只影响图元填充，
    不再影响模糊遍数。以后再加更爆炸的特效，是线性增长而不是指数增长。
    ======================================================= */
-var fxCv=null,fxG=null,bloomCv=null,bloomG=null,BLOOM_A=.55;
+var fxCv=null,fxG=null,bloomCv=null,bloomG=null,mirrorCv=null,mirrorG=null,BLOOM_A=.55;
 (function(){
   try{
     fxCv=document.createElement('canvas');fxCv.width=W;fxCv.height=H;
@@ -48,7 +48,9 @@ var fxCv=null,fxG=null,bloomCv=null,bloomG=null,BLOOM_A=.55;
     bloomCv=document.createElement('canvas');
     bloomCv.width=Math.max(1,W>>2);bloomCv.height=Math.max(1,H>>2);
     bloomG=bloomCv.getContext('2d');
-    if(!fxG||!bloomG||typeof fxG.drawImage!=='function')throw 0;
+    mirrorCv=document.createElement('canvas');mirrorCv.width=W;mirrorCv.height=H;
+    mirrorG=mirrorCv.getContext('2d');
+    if(!fxG||!bloomG||!mirrorG||typeof fxG.drawImage!=='function')throw 0;
     /* 关键一步：影子缓冲里所有 shadowBlur 赋值全部吞掉 */
     var fproto=Object.getPrototypeOf(fxG);
     var fd=fproto&&Object.getOwnPropertyDescriptor(fproto,'shadowBlur');
@@ -60,8 +62,9 @@ var fxCv=null,fxG=null,bloomCv=null,bloomG=null,BLOOM_A=.55;
       Object.defineProperty(fxG,'shadowColor',{configurable:true,enumerable:true,
         writable:true,value:'rgba(0, 0, 0, 0)'});
     }else{throw 0;}
-    try{fxG.imageSmoothingEnabled=true;bloomG.imageSmoothingEnabled=true;}catch(e2){}
-  }catch(e){fxCv=null;fxG=null;bloomCv=null;bloomG=null;}
+    try{fxG.imageSmoothingEnabled=true;bloomG.imageSmoothingEnabled=true;mirrorG.imageSmoothingEnabled=true;}catch(e2){}
+    try{Object.defineProperty(mirrorG,'shadowBlur',{configurable:true,writable:true,value:0});}catch(e3){}
+  }catch(e){fxCv=null;fxG=null;bloomCv=null;bloomG=null;mirrorCv=null;mirrorG=null;}
 })();
 /* 计算本帧光效的实际覆盖区。绘制分辨率、粒子数、 bloom 算法都不变，
    只裁剪最后两次全屏合成；四周保留 56px 光晕外溢，避免亮边被硬切。 */
@@ -76,6 +79,8 @@ function fxVisibleBounds(inFight,hasAim){
     var e=effects[i],pad=Math.max(96,(e.r||e.rad||e.size||0)+52,
       (e.w||0)*.62+56,(e.h||e.hh||0)+52);
     if(e.kind==='skyrift')pad=Math.max(pad,W*.31);
+    /* KO 的 rays 实际画出 400px 光芒；普通 96px 估算会把光芒切成方形边界。 */
+    if(e.kind==='rays')pad=Math.max(pad,424);
     add(e.x,e.y,pad);if(e.gy!==undefined)add(e.x,e.gy,pad);
     add(e.x1,e.y1,Math.max(70,(e.w||3)*3+40));add(e.x2,e.y2,Math.max(70,(e.w||3)*3+40));
     add(e.px,e.py,110);
@@ -91,7 +96,7 @@ function fxVisibleBounds(inFight,hasAim){
     }
     for(i=0;i<yanWaves.length;i++)add(yanWaves[i].x,GROUND-100,245);
     if(hasAim)for(i=0;i<fighters.length;i++){
-      var af=fighters[i];if(!af||!af.aimOn)continue;
+      var af=combatAvatar(fighters[i]);if(!af||!af.aimOn)continue;
       var mu=rifleMuzzle(af);add(mu.x,mu.y,55);add(af.aimX,af.aimY,65);
     }
   }
@@ -100,15 +105,32 @@ function fxVisibleBounds(inFight,hasAim){
   r=Math.min(W,Math.ceil(r+56));b=Math.min(H,Math.ceil(b+56));
   return {x:l,y:t,w:Math.max(1,r-l),h:Math.max(1,b-t)};
 }
+function drawCombatFx(filter){
+  if(game.scene==='battle'||game.scene==='vs'){
+    drawProjs(filter);drawBoomerangs(filter);drawYanWaves(filter);drawAims(filter);
+  }
+  drawEffects(filter);drawParticles(filter);
+}
+function hasMirrorCombatFx(){
+  var i;
+  for(i=0;i<particles.length;i++)if(particles[i].mirrorFx)return true;
+  for(i=0;i<effects.length;i++)if(effects[i].mirrorFx)return true;
+  for(i=0;i<projs.length;i++)if(projs[i].src&&projs[i].src.isPuppet)return true;
+  for(i=0;i<boomerangs.length;i++)if(boomerangs[i].src&&boomerangs[i].src.isPuppet)return true;
+  for(i=0;i<yanWaves.length;i++)if(yanWaves[i].src&&yanWaves[i].src.isPuppet)return true;
+  for(i=0;i<fighters.length;i++){var f=combatAvatar(fighters[i]);if(f&&f.isPuppet&&f.aimOn)return true;}
+  return false;
+}
 /* 把特效层画进缓冲 → 叠加 bloom → 一次性合成到主画布。
    投射物 / 雷刃也一起进缓冲：它们原来每帧要跑几十次 shadowBlur
    （凛的霜棱投射物占整帧 6 成开销），进缓冲后同样被压成零成本。 */
 function compositeFxLayer(){
   var inFight=game.scene==='battle'||game.scene==='vs';
-  var hasAim=inFight&&fighters.length===2&&(fighters[0].aimOn||fighters[1].aimOn);
+  var hasAim=inFight&&fighters.length===2&&
+    (combatAvatar(fighters[0]).aimOn||combatAvatar(fighters[1]).aimOn);
   if(!particles.length&&!effects.length&&!hasAim&&
      !(inFight&&(projs.length||boomerangs.length||yanWaves.length)))return;
-  if(!fxG||!bloomG){drawEffects();drawParticles();return;}
+  if(!fxG||!bloomG){drawCombatFx('all');return;}
   var bounds=fxVisibleBounds(inFight,hasAim);if(!bounds)return;
   var prev=g;
   g=fxG;
@@ -121,11 +143,20 @@ function compositeFxLayer(){
   g.clearRect(bounds.x,bounds.y,bounds.w,bounds.h);
   if(oldDirty){oldDirty.x=bounds.x;oldDirty.y=bounds.y;oldDirty.w=bounds.w;oldDirty.h=bounds.h;}
   else fxCv._dirty={x:bounds.x,y:bounds.y,w:bounds.w,h:bounds.h};
-  /* 投射物 / 雷刃只在战斗（含入场）里画，标题 / 选人 / 结算页不残留弹体 */
-  /* 炮台不在这里画：这一层最终以 'lighter' 贴回主画布，
-     深色装甲只会被「加」成灰白，永远压不暗。实体走主画布。 */
-  if(game.scene==='battle'||game.scene==='vs'){drawProjs();drawBoomerangs();drawYanWaves();drawAims();}
-  drawEffects();drawParticles();
+  /* 傀儡技能单独进入淡紫低亮度层，再与普通特效合并；几何、时序与判定完全不变。 */
+  drawCombatFx('normal');
+  if(mirrorG&&hasMirrorCombatFx()){
+    mirrorG.setTransform(FK,0,0,FK,0,0);mirrorG.globalAlpha=1;
+    mirrorG.globalCompositeOperation='source-over';mirrorG.clearRect(0,0,W,H);
+    g=mirrorG;drawCombatFx('mirror');
+    /* 部分角色技能在绘制函数里写死火焰／雷霆色。source-atop 只给已有光效像素罩淡紫，
+       不改变透明区域；白芯与明暗层次保留，也不会出现整幅透明色板。 */
+    mirrorG.save();mirrorG.globalCompositeOperation='source-atop';mirrorG.fillStyle='rgba(188,166,223,.62)';
+    mirrorG.fillRect(0,0,W,H);mirrorG.restore();
+    g=fxG;g.save();g.globalCompositeOperation='lighter';g.globalAlpha=.52;
+    g.drawImage(mirrorCv,0,0,W,H);g.restore();
+  }
+  g=fxG;
   g.globalAlpha=1;g.globalCompositeOperation='source-over';g.setTransform(1,0,0,1,0,0);
   g=prev;
   /* bloom 只采样覆盖区；低分辨率缓冲其余像素先清空，不残留上一帧。 */
@@ -393,7 +424,7 @@ function bgm(dt){
 }
 
 /* ============================ 特效 ============================ */
-var particles=[],effects=[],texts=[],afterimages=[],screenFx=[],projs=[],boomerangs=[],yanWaves=[],shiPools=[];
+var particles=[],effects=[],texts=[],afterimages=[],screenFx=[],projs=[],boomerangs=[],yanWaves=[],shiPools=[],puppetThrows=[],puppetRecalls=[];
 var freezeT=0,shake=0,flash=0,flashCol='#fff',glitchT=0,textOn=true;
 /* 粒子硬上限：连招+冰棱+幻影叠在一起时粒子会滚到上千颗，
    逐颗绘制的成本是线性的，必须设一个天花板，超出就丢最老的。 */
@@ -436,12 +467,25 @@ var HITSTUN_UNIFORM=.50;
 /* 夜的「贴身」判定半径：reach 120（刀身）+ 两人身位各约 20 = 160。
    只按 96/128 判会要求「紧贴」，实际站在刀尖刚好够到的地方就吃不到了。 */
 var YE_MELEE_R=160;
+/* 当前招式归属只用于视觉分层。镜像傀儡的所有粒子、弹体与持续光效统一淡紫低亮，
+   不改伤害、不改生命周期，也不把目标身上的冰壳误认成傀儡技能。 */
+var FX_OWNER=null;
+function mirrorFxColor(c){return typeof c==='string'&&c.charAt(0)==='#'?hexMix(c,'#ded2ef',.30):c;}
+function fxPush(arr,obj){
+  if(FX_OWNER&&FX_OWNER.isPuppet){
+    obj.mirrorFx=true;obj.fxSource=FX_OWNER;
+    if(obj.color)obj.color=mirrorFxColor(obj.color);if(obj.color2)obj.color2=mirrorFxColor(obj.color2);
+    if(obj.c1)obj.c1=mirrorFxColor(obj.c1);if(obj.c2)obj.c2=mirrorFxColor(obj.c2);
+  }
+  arr.push(obj);return obj;
+}
 function P(o){
   if(particles.length>=P_MAX)particles.shift();
+  var src=o.fxSource||FX_OWNER,mir=!!(src&&src.isPuppet),col=o.color||'#fff';
   particles.push({x:o.x||0,y:o.y||0,vx:o.vx||0,vy:o.vy||0,g:o.g||0,
   drag:o.drag||0,life:o.life||.4,max:o.life||.4,size:o.size||4,
-  color:o.color||'#fff',color2:o.color2||o.color||'#fff',
-  type:o.type||'spark',rot:o.rot||0,vr:o.vr||0,add:o.add!==false});
+  color:mir?mirrorFxColor(col):col,color2:mir?mirrorFxColor(o.color2||col):(o.color2||col),
+  type:o.type||'spark',rot:o.rot||0,vr:o.vr||0,add:o.add!==false,mirrorFx:mir,fxSource:mir?src:null});
 }
 function burst(x,y,c,n,sp,opt){opt=opt||{};
   for(var i=0;i<n;i++){var a=rnd(0,6.283),v=rnd(sp*.35,sp);
@@ -453,20 +497,20 @@ function dust(x,y,n,c){for(var i=0;i<n;i++)P({x:x+rnd(-40,40),y:y-rnd(0,8),
 /* sq = 纵向压扁比（默认 1 = 正圆）。
    砸地的圈必须压扁成椭圆 —— 正圆半径一大就读成「把人罩住的气泡」，
    压扁之后同一个半径立刻变成「光贴在地面上往外铺」，这才是地面震波。 */
-function ringFx(x,y,c,r,life,w,sq){effects.push({kind:'ring',x:x,y:y,r:8,vr:r/(life||.3),
+function ringFx(x,y,c,r,life,w,sq){fxPush(effects,{kind:'ring',x:x,y:y,r:8,vr:r/(life||.3),
   color:c,life:life||.3,max:life||.3,w:w||4,sq:(sq===undefined?1:sq)});}
-function slashFx(x,y,r,a0,a1,c,w,life){effects.push({kind:'arc',x:x,y:y,r:r,a0:a0,a1:a1,
+function slashFx(x,y,r,a0,a1,c,w,life){fxPush(effects,{kind:'arc',x:x,y:y,r:r,a0:a0,a1:a1,
   color:c,w:w||10,life:life||.22,max:life||.22});}
-function novaFx(x,y,c1,c2,r,life){effects.push({kind:'nova',x:x,y:y,c1:c1,c2:c2,r:r,
+function novaFx(x,y,c1,c2,r,life){fxPush(effects,{kind:'nova',x:x,y:y,c1:c1,c2:c2,r:r,
   life:life||.4,max:life||.4});}
-function raysFx(x,y,c,life){effects.push({kind:'rays',x:x,y:y,color:c,
+function raysFx(x,y,c,life){fxPush(effects,{kind:'rays',x:x,y:y,color:c,
   life:life||.35,max:life||.35});}
 /* lines = 平行线数（默认 5），lw = 线宽/光晕倍率（默认 1）。
    五条粗线叠满整幅宽度会糊成一条白尺子，压在画面上像 UI 分割线；
    砸地那种「一瞬间贯穿全场」的读感，三条细线反而更利。 */
-function shocklineFx(x,y,c,w,life,lines,lw){effects.push({kind:'shockline',x:x,y:y,color:c,w:w,
+function shocklineFx(x,y,c,w,life,lines,lw){fxPush(effects,{kind:'shockline',x:x,y:y,color:c,w:w,
   life:life||.35,max:life||.35,lines:lines||5,lw:lw===undefined?1:lw});}
-function crackFx(x,y,c,w,life){effects.push({kind:'crack',x:x,y:y,color:c,w:w,
+function crackFx(x,y,c,w,life){fxPush(effects,{kind:'crack',x:x,y:y,color:c,w:w,
   life:life||.6,max:life||.6});}
 /* 满地绿光：不是特效层里的一颗粒子，而是「地面现在正在发光」这个状态本身。
    为什么不塞进 effects：那一层会被 compositeFxLayer 拿去做 bloom，
@@ -541,10 +585,10 @@ function drawFloorGlow(){
   }
   g.restore();
 }
-function screenBurst(c,life){screenFx.push({kind:'tint',color:c,life:life||.3,max:life||.3});}
-function invertFx(c,life){screenFx.push({kind:'invert',color:c||'#fff',life:life||.12,max:life||.12});}
-function vortexFx(x,y,r,c,life){effects.push({kind:'vortex',x:x,y:y,r:r,color:c,life:life||.5,max:life||.5});}
-function beamFx(x1,y1,x2,y2,c,w,life){effects.push({kind:'beam',x1:x1,y1:y1,x2:x2,y2:y2,
+function screenBurst(c,life){fxPush(screenFx,{kind:'tint',color:c,life:life||.3,max:life||.3});}
+function invertFx(c,life){fxPush(screenFx,{kind:'invert',color:c||'#fff',life:life||.12,max:life||.12});}
+function vortexFx(x,y,r,c,life){fxPush(effects,{kind:'vortex',x:x,y:y,r:r,color:c,life:life||.5,max:life||.5});}
+function beamFx(x1,y1,x2,y2,c,w,life){fxPush(effects,{kind:'beam',x1:x1,y1:y1,x2:x2,y2:y2,
   color:c,w:w||18,life:life||.3,max:life||.3});}
 function chainFx(x1,y1,x2,y2,c,life){
   /* x/y 是 drawEffects 开头那道有限值闸门的必填项（isFinite(e.x)）。
@@ -553,25 +597,25 @@ function chainFx(x1,y1,x2,y2,c,life){
      实际上一次都没出现在画面上（和冰系 riftFx 是同一个坑）。
      中点是给闸门用的，绘制仍然读 x1/x2。 */
   var zlf=life||.3;
-  effects.push({kind:'chain',x:(x1+x2)/2,y:(y1+y2)/2,x1:x1,y1:y1,x2:x2,y2:y2,
+  fxPush(effects,{kind:'chain',x:(x1+x2)/2,y:(y1+y2)/2,x1:x1,y1:y1,x2:x2,y2:y2,
     color:c||'#63f5ff',color2:'#ffffff',life:zlf,max:zlf,seed:Math.random()*99});
 }
 /* 雷场：贴地压扁的电离环 + 往上窜的短弧 + 沿环的电点。
    和 ringFx 的区别是「它在地面上」——半径给多大都不会变成悬空的气泡。 */
-function fieldFx(x,gy,w,c,c2,life){effects.push({kind:'field',x:x,y:gy,w:w||160,
+function fieldFx(x,gy,w,c,c2,life){fxPush(effects,{kind:'field',x:x,y:gy,w:w||160,
   color:c||'#a06bff',color2:c2||'#63f5ff',life:life||.7,max:life||.7,
   seed:Math.random()*99});}
 /* 落点焦痕：贴地的亮边椭圆 + 几道短放射裂。落雷没有它就没有重量，
    看起来像「一根线画到人身上」而不是「天上劈下来砸在地上」。 */
-function scorchFx(x,gy,r,c,c2,life){effects.push({kind:'scorch',x:x,y:gy,r:r||52,
+function scorchFx(x,gy,r,c,c2,life){fxPush(effects,{kind:'scorch',x:x,y:gy,r:r||52,
   color:c||'#a06bff',color2:c2||'#63f5ff',life:life||.5,max:life||.5,
   seed:Math.random()*99});}
 /* 落雷：从屏幕顶端劈到落点的折线主干 + 分叉，雷系专属语汇 */
-function boltFx(x,y,c,c2,scale,life){effects.push({kind:'bolt',x:x,y:y,color:c,
+function boltFx(x,y,c,c2,scale,life){fxPush(effects,{kind:'bolt',x:x,y:y,color:c,
   color2:c2||'#ffffff',scale:scale||1,life:life||.4,max:life||.4,seed:Math.random()*99});}
-function orbitFx(x,y,r,c,life){effects.push({kind:'orbit',x:x,y:y,r:r,color:c,life:life||.5,max:life||.5});}
-function sigilFx(x,y,r,c,life){effects.push({kind:'sigil',x:x,y:y,r:r,color:c,life:life||.6,max:life||.6});}
-function zoomFx(c,life){screenFx.push({kind:'zoom',color:c,life:life||.3,max:life||.3});}
+function orbitFx(x,y,r,c,life){fxPush(effects,{kind:'orbit',x:x,y:y,r:r,color:c,life:life||.5,max:life||.5});}
+function sigilFx(x,y,r,c,life){fxPush(effects,{kind:'sigil',x:x,y:y,r:r,color:c,life:life||.6,max:life||.6});}
+function zoomFx(c,life){fxPush(screenFx,{kind:'zoom',color:c,life:life||.3,max:life||.3});}
 
 /* '#dcff9e' -> '220,255,158'：地面泛光要按 alpha 叠一层竖向渐变，得先把色拆成 rgb。
    直接把十六进制塞进 rgba() 是非法颜色，浏览器会静默丢弃整条渐变。 */
@@ -586,7 +630,7 @@ function rgbTriple(c){
    到屏幕中段就化干净，天空与 HUD 一概不碰。
    整屏 lighter（screenBurst）/ difference（invertFx）才是「整幅画面发绿」的来源。 */
 function groundFlashFx(c,life,str){
-  screenFx.push({kind:'glow',color:c||'#dcff9e',life:life||.34,max:life||.34,
+  fxPush(screenFx,{kind:'glow',color:c||'#dcff9e',life:life||.34,max:life||.34,
     s:(str===undefined?1:str)});
 }
 function addText(x,y,t,c,size){
@@ -599,7 +643,7 @@ function addText(x,y,t,c,size){
   texts.push({x:x,y:y,t:_t,color:c||'#fff',size:size||26,
   life:.85,max:.85,vy:-95,vx:rnd(-25,25)});}
 function afterimage(f){afterimages.push({x:f.x,y:f.y,facing:f.facing,c:f.c,
-  life:.26,max:.26});}
+  life:.26,max:.26,mirrorFx:!!f.isPuppet});}
 function hitSpark(x,y,c,dir,heavy,style){
   if(style==='gun'){
     /* 枪械命中只有弹着十字星与金属穿透碎屑，绝不借近战半弧或竖直白椭圆。 */
@@ -627,6 +671,21 @@ function hitSpark(x,y,c,dir,heavy,style){
         color:bp%4?'#ff3e6c':'#ffe6a1',type:'streak'});
     }
     ringFx(x,y,c,heavy?172:118,.18,heavy?4.5:3,.58);
+    return;
+  }
+  if(style==='silk'){
+    /* 丝线命中：交叉切线、收紧线结和紫金立刺，不使用通用半弧。 */
+    for(var sl=0;sl<4;sl++){
+      var sy=y+(sl-1.5)*13;
+      silkLineFx(x-dir*(heavy?62:42),sy-18,x+dir*(heavy?54:36),sy+16,
+        sl%2?'#c78cff':'#ffe1a6','#ffffff',heavy?.25:.16);
+    }
+    for(var sp=0;sp<(heavy?18:10);sp++){
+      var sa=rnd(-1.25,1.25),ss=rnd(220,heavy?650:430);
+      P({x:x,y:y,vx:dir*Math.cos(sa)*ss,vy:Math.sin(sa)*ss,g:180,drag:1.8,
+        life:rnd(.12,.30),size:rnd(1.2,3),color:sp%3?'#c78cff':'#ffe1a6',type:'streak'});
+    }
+    ringFx(x,y,'#ffe1a6',heavy?150:92,.14,heavy?4:2.4,.72);
     return;
   }
   if(style==='bolt'){
@@ -779,7 +838,7 @@ function shieldRing(f){
   g.restore();
 }
 function updateFx(dt){
-  var i,p;
+  var i,p,prevFx=FX_OWNER;
   if(floorGlowT>0)floorGlowT=Math.max(0,floorGlowT-dt/floorGlowDur);
   /* 原顺序压实存活粒子：一帧删除上百颗时不再反复 splice 搬移整个数组。 */
   var alive=0;
@@ -807,7 +866,7 @@ function updateFx(dt){
   if(effects.length>260)effects.splice(0,effects.length-260);
   if(texts.length>80)texts.splice(0,texts.length-80);
   if(afterimages.length>40)afterimages.splice(0,afterimages.length-40);
-  for(i=effects.length-1;i>=0;i--){var e=effects[i];
+  for(i=effects.length-1;i>=0;i--){var e=effects[i];FX_OWNER=e.fxSource||null;
     /* 冰壳的生命直接绑在「被冻者还剩多少冰封时间」上。
        不能让它按真实时间递减：命中顿帧时游戏时间会被拉慢（dt 被乘到 0.06），
        冰封因此变长，而冰壳按真实时间照常流逝 —— 于是每一下命中都会让
@@ -877,6 +936,7 @@ function updateFx(dt){
   if(shake>0)shake=Math.max(0,shake-dt*38);
   if(flash>0)flash=Math.max(0,flash-dt*3.4);
   if(glitchT>0)glitchT=Math.max(0,glitchT-dt);
+  FX_OWNER=prevFx;
 }
 function toast(t){game.toast='';game.toastT=0;}
 
@@ -958,8 +1018,8 @@ var YE={id:'ye',name:'夜',title:'逆 雷',el:'雷',color:'#a06bff',color2:'#63f
     reach:120,h:170,lunge:17,kb:280,hitstun:.5,hitstop:.11,shake:13,knockdown:true,bolt:true,boltRange:430}
   ],
   skills:{
-   u:{name:'逆雷·奉还',cd:9.0,startup:.12,recovery:.26,
-     desc:'保持日常行动并开启 0.8 秒反击架势：完全免疫下一次攻击，立即双倍奉还；未防御且无霸体的攻击者眩晕 2 秒，防御或霸体者仍吃伤害但免晕。未触发则反噬自身 9% 最大生命'},
+   u:{name:'逆雷·奉还',cd:9.0,startup:0,recovery:0,
+     desc:'零前摇且不会被打断，保持日常行动并当帧开启 0.8 秒反击架势：完全免疫下一次攻击，立即双倍奉还；未防御且无霸体的攻击者眩晕 2 秒，防御或霸体者仍吃伤害但免晕。未触发则反噬自身 9% 最大生命'},
    i:{name:'雷闪·追影',cd:8.0,startup:.10,recovery:.26,
      desc:'闪到自己当前所在一侧、距对手 74 的位置并突刺，造成 17 伤害。落点不看对手朝向，属于正面攻击，可被防御；贴身命中还能触发夜的近身增伤'},
    o:{name:'回旋·雷刃',cd:7.0,startup:.12,recovery:.28,
@@ -1091,7 +1151,35 @@ var LIE={id:'lie',name:'烈',title:'金 拳',el:'拳',color:'#ff3e6c',color2:'#f
      desc:'起手短暂霸体，围绕自身架起 5 秒拳台，可空放并困住踏入的对手。双方都在台内时自身霸体，普攻与 I 双倍速度、U 双倍蓄力，第四段普攻不倒地。开台满 2 秒后可再按 O 引爆并重置普攻，未防御且无霸体的对手眩晕 1 秒'},
    l:COMMON_L}};
 var BOXER_CHARGE=.50,BOXER_WALL=86,BOXER_RING_RANGE=340,BOXER_DETONATE_DELAY=2;
-var CHARS=[YUE,LIN,YE,YAN,SHI,XIAO,LIE];
+/* ------------------------------------------------------------------
+   偶 · 悬丝傀儡师 / 双体操控·抛偶牵引·三闪断界
+   本体与可操控傀儡是两个独立战斗对象：对手永远命中当前傀儡，
+   本体在 U 期间不进入任何目标查询，也不会替傀儡承伤。
+   ------------------------------------------------------------------ */
+var OU={id:'ou',name:'偶',title:'悬 丝',el:'偶',color:'#c78cff',color2:'#ffe1a6',
+  glow:'#9d62e8',armor:'#39264f',trim:'#e7c88c',cloth:'#171c31',skin:'#d7b49a',
+  hp:1000,spd:1.06,weapon:'wire',fx:'silk',ranged:false,role:'双 体 操 控',
+  animNote:['抽 丝','回 线','绞 刃','断 帛'],
+  normals:[
+   {name:'抽丝·一',anim:'backhand',dmg:6,startup:.065,active:.09,recovery:.20,
+    reach:126,h:116,lunge:34,kb:105,hitstun:.24,hitstop:.04,shake:4},
+   {name:'回线·二',anim:'slash',dmg:7.5,startup:.075,active:.10,recovery:.22,
+    reach:142,h:126,lunge:42,kb:130,hitstun:.27,hitstop:.045,shake:5},
+   {name:'绞刃·三',anim:'spin',dmg:9,startup:.09,active:.12,recovery:.25,
+    reach:154,h:154,lunge:50,kb:165,hitstun:.32,hitstop:.06,shake:7},
+   {name:'断帛·终',anim:'overhead',dmg:13,startup:.13,active:.14,recovery:.36,
+    reach:164,h:186,lunge:58,kb:285,hitstun:.50,hitstop:.11,shake:12,knockdown:true}
+  ],
+  skills:{
+   u:{name:'启偶·移魂',cd:10.0,startup:.22,recovery:.32,
+     desc:'按键立即把傀儡猛掷出去：飞行撞击造成 16 伤害，落地踩击再造成 10 范围伤害。傀儡完整复制对手外观、普攻与 U/I/O，攻击为原版的 35%，持续 10 秒、拥有 300 独立生命，期间本体不可被选中且免疫伤害，不能主动收回。结束或被击毁时丝芯穿回，路径造成 10 伤害；完整回收入体后才开始 10 秒冷却。对手也是偶时，镜像禁用 U/I'},
+   i:{name:'牵偶·往复',cd:5.0,startup:.14,recovery:.28,
+     desc:'仅本体可用。抛出木偶造成 12 伤害，贴住目标缠线后猛然收束，把目标强行拖拽到身前；防御和霸体也会被拖动，但防御不失守、霸体不进入受击。傀儡激活期间改用所复制角色的 I'},
+   o:{name:'三闪·断界',cd:11.0,startup:.06,recovery:.18,
+     desc:'本体操丝的三段闪现攻击，段间可自由移动与普攻。每段可用方向键调整方向，路径造成 6 伤害并留下丝线；每次合并只比较当前两段线的四个端点，选取距离最远的两点形成新直线，天地间也会连成真实斜线。第三闪的左右方向决定最终主线朝向与正背防御；随后 1.12 秒内，整根最长丝线持续结算 9 跳伤害，线上任意位置从第一跳到最后一跳都会受击。面向丝线来袭方向可防御，背对则会被背击；离开线域会断伤，重新入线会继续受击。每段接续窗口 4 秒，成功接续会重新计时；傀儡激活时改用所复制角色的 O'},
+   l:COMMON_L}};
+var PUPPET_DURATION=10,PUPPET_HP=300,PUPPET_DMG_SCALE=.35,OU_DASH_WINDOW=4.0;
+var CHARS=[YUE,LIN,YE,YAN,SHI,XIAO,LIE,OU];
 /* 每次进入标题都重新抽取封面；返回标题时优先换上两位全新的斗士。
    随机只发生在场景切换时，不在绘制函数里执行，避免每帧闪烁。 */
 var TITLE_PAIR=[];
@@ -1104,7 +1192,7 @@ function refreshTitlePair(){
   TITLE_PAIR=[a,b];
 }
 refreshTitlePair();
-/* 选人页的七份角色档案：短句说明“怎么用”，技能长描述仍直接读取角色数据，
+/* 选人页的八份角色档案：短句说明“怎么用”，技能长描述仍直接读取角色数据，
    避免介绍与实战各维护一套后逐渐失真。 */
 var CHAR_GUIDE={
  yue:{difficulty:2,summary:'引力控场型重锤。拉近、抬空与震地环环相扣，满蓄命中还能凝盾反打。',
@@ -1117,7 +1205,7 @@ var CHAR_GUIDE={
   combo:'U 冰雨封位 → I 镜像集火 → O 冰封 → 霜矛终结'},
  ye:{difficulty:4,summary:'反击游击型雷影。落雷消耗、双倍反打，再用瞬闪与雷刃改变交战位置。',
   normals:['全屏落雷，安全消耗。','中距离旋身雷，注意射程。','中距离突刺雷，接续压制。','远程终结雷，命中造成击倒。'],
-  tips:['U 免疫下一击并双倍奉还；防御或霸体免晕。','反击持续 0.8 秒，未触发会反噬自身生命。','I 是正面突刺；O 二段瞬移引爆并重置普攻。'],
+  tips:['U 零前摇当帧开启且不会被打断；免疫下一击并双倍奉还。','反击持续 0.8 秒，未触发会反噬自身生命；防御或霸体免晕。','I 是正面突刺；O 二段瞬移引爆并重置普攻。'],
   combo:'O 掷刃 → I 瞬闪突进 → 贴身普攻 → O 瞬移引爆'},
  yan:{difficulty:3,summary:'月刃强攻型火剑士。白刃推进抢攻，焰气往返封路，业火强化整条普攻链。',
   normals:['上挑火刀，快速起手。','横向斩击，稳定接续。','一段两刀，持续压制。','一段三刀，末刀击飞倒地。'],
@@ -1134,10 +1222,14 @@ var CHAR_GUIDE={
  lie:{difficulty:3,summary:'擂台连击型拳击手。六拳重开普攻，撞墙回弹接续，台内高速贴身压制。',
   normals:['快速刺拳，接续最快。','后手直拳，送肩推进。','摆拳扩大打击范围。','升龙终结；双方同台时不倒地。'],
   tips:['U 蓄力决定击退；撞墙或围绳回弹后才眩晕。','I 共六拳，末段 25% 可接续；过早输入不缓存。','双方同台才加速与霸体；O 二段引爆也重置普攻。'],
-  combo:'O 开台 → I 六拳接续 → 满蓄 U 撞绳 → 普攻压制'}
+  combo:'O 开台 → I 六拳接续 → 满蓄 U 撞绳 → 普攻压制'},
+ ou:{difficulty:5,summary:'镜像操控型傀儡师。本体以三闪编织断界，以线轴抖出小木偶完成四段悬丝连击；激活傀儡后借用对手的完整招式。',
+  normals:['抽丝：抖腕掷出背负的小木偶，命中后沿线弹回。','回线：木偶先甩到外侧，再猛然收线回刮。','绞刃：旋身操偶绕身一周，紫金丝线形成连续绞阵。','断帛：木偶高挑过顶后竖直拽落，击飞并倒地。'],
+  tips:['O 三闪段间可自由移动与普攻；每次只比较当前两段线的四端点，选最远两点拉成新直线。','第三闪方向决定丝线朝向与正背防御；整根最长直线持续结算 9 跳，线上任意位置都会受击，离开线域才会断伤。','U 傀儡持续 10 秒、300 生命，完整复制对手普攻与 U/I/O；丝芯回体后才开始冷却。'],
+  combo:'I 贴缚拽回 → 普攻接续 → O 三闪接线 → 把对手限制在丝线上连裁'}
 };
 /* ------------------------------------------------------------------
-   技能冷却的分档（七人统一口径）
+   技能冷却的分档（八人统一口径）
    以前每个角色的数字各写各的：夜 O 4.5 秒，硝 I 13 秒 —— 差了三倍。
    手感上就是「有的人一直在放招，有的人一局只按得出六次」，
    跟强度无关，纯粹是历史遗留。
@@ -1224,17 +1316,28 @@ function Fighter(side,charIdx){
   /* 烈：三段技能拳 / 撞墙回弹 / 双方都被围绳限制的炽斗拳台 */
   this.boxerChain=0;this.boxerChainLast=0;this.boxerChainWindow=0;this.boxerKnockback=null;
   this.boxerArena=null;this.boxerWallT=0;
+  /* 偶：master 保存傀儡状态；isPuppet 的实体由 updateFighter 接管同一套输入与战斗状态机。 */
+  this.puppet=null;this.puppetThrow=null;this.isPuppet=false;this.puppetOwner=null;this.ouO=null;
+  this.puppetLaunch=null;this.puppetReturning=null;this.mirrorOf=null;this.mirrorRoot=null;this.dmgScale=1;
+  /* 偶本体 I：贴附停顿与强制拖拽是独立位移状态，不复用岳的 pulled。 */
+  this.ouDrag=null;
+  /* 持续伤害在挂上时保存来源倍率，傀儡消失后也不会变成全额伤害。 */
+  this.burnMScale=1;this.burnScale=1;this.rotScale=1;this.markScale=1;this.markSrc=null;
   this.comboCount=0;this.comboShow=0;
   this.flash=0;this.sx=1;this.sy=1;this.turnT=0;
   this.aiT=0;this.aiGuardT=0;this.wins=0;
 }
-function other(f){return fighters[1-f.side];}
+function combatAvatar(f){return f&&f.puppet&&f.puppet.active&&f.puppet.entity?f.puppet.entity:f;}
+function other(f){return combatAvatar(fighters[1-f.side]);}
+function attackScale(att){return att&&isFinite(att.dmgScale)?att.dmgScale:1;}
 function canAct(f){return f.state==='idle'||f.state==='run'||f.state==='guard'||
   f.state==='jump'||f.state==='fall';}
 /* 防御成立：处于防御状态 + 耐力未空 + 面向对手。攻击中/受击中/跳跃中都不是防御 */
-function guarding(f,att){
-  /* guardLockT>0 = 防御被砸穿，这期间举盾一律不算防御 */
-  return f.state==='guard'&&f.stamina>0&&f.guardLockT<=0&&f.facing===sign(att.x-f.x);
+function guarding(f,att,sourceX){
+  /* guardLockT>0 = 防御被砸穿，这期间举盾一律不算防御。
+     方向性技能可显式传来袭点；断界因此按第三闪的丝线方向防御，而非按施术者站位。 */
+  var fromX=sourceX===undefined?att.x:sourceX;
+  return f.state==='guard'&&f.stamina>0&&f.guardLockT<=0&&f.facing===sign(fromX-f.x);
 }
 function hitboxRect(f,m){
   /* 近端往身后延伸，覆盖贴身 / 略微重叠的对手；远端维持原 reach 不变。
@@ -1254,6 +1357,7 @@ function usesDelayedCooldown(f,k){
   var id=f.c.id;
   return (id==='yan'&&(k==='u'||k==='i'))||(id==='lin'&&k==='i')||
     (id==='ye'&&k==='o')||(id==='xiao'&&k==='o')||(id==='lie'&&k==='o')||
+    (id==='ou'&&k==='o')||
     ((id==='yue'&&(k==='u'||k==='o'))||(id==='lie'&&k==='u'));
 }
 function armStageCooldown(f,k){
@@ -1272,6 +1376,9 @@ function stageLifecycleActive(f,k){
   if(id==='ye'&&k==='o')return !!myBoomerang(f);
   if(id==='xiao'&&k==='o')return !!f.aimOn;
   if(id==='lie'&&k==='o')return !!f.boxerArena;
+  /* 偶 U 的冷却从丝芯真正回体才开始，出战与回程都不能被通用收束提前放行。 */
+  if(id==='ou'&&k==='u')return !!((f.puppet&&f.puppet.active)||f.puppetReturning);
+  if(id==='ou'&&k==='o')return !!f.ouO;
   return false;
 }
 function syncStageCooldown(f){
@@ -1283,6 +1390,8 @@ function syncStageCooldown(f){
 }
 /* 多段技能的后续段走各自旁路，不因为第一段已经结束就被冷却吞掉。 */
 function skillBypass(f,k){
+  if(f.c.id==='ou'&&k==='o'&&f.ouO&&f.ouO.phase==='ready'&&f.ouO.remaining>0&&
+     f.ouO.lock<=0&&boxerCanTrigger(f))return true;
   if(f.c.id==='lie'&&k==='i'&&f.boxerChain>0&&f.boxerChain<3&&f.boxerChainWindow>0)return true;
   if(f.c.id==='lie'&&k==='o'&&f.boxerArena&&boxerDetonateReady(f))return true;
   if(f.c.id==='yan'&&k==='i'){
@@ -1302,9 +1411,25 @@ function skillBypass(f,k){
   return false;
 }
 /* 现在按这个键能不能出招。冷却没好又没有旁路 → false */
-function skillReady(f,k){return (f.cd[k]<=0&&!(f.stagePending&&f.stagePending[k]))||skillBypass(f,k);}
+function skillReady(f,k){
+  if(f.c.id==='ou'&&(((k==='u'||k==='i')&&(f.isPuppet||f.ouO))||
+     (k==='u'&&!f.isPuppet&&((f.puppet&&f.puppet.active)||f.puppetReturning))))return false;
+  return (f.cd[k]<=0&&!(f.stagePending&&f.stagePending[k]))||skillBypass(f,k);
+}
 function startSkill(f,key){
   var s=(f.skills||SKILLS)[key];if(!s)return false;
+  if(f.c.id==='ou'){
+    if((key==='u'||key==='i')&&(f.isPuppet||f.ouO))return false;
+    if(key==='o'){
+      if(f.ouO){
+        if(f.ouO.phase!=='ready'||f.ouO.remaining<=0||f.ouO.lock>0||!boxerCanTrigger(f))return false;
+        ouDashPerform(f);return true;
+      }
+      if(!canAct(f))return false;
+      f.stagePending.o=true;f.cd.o=0;f.move=null;f.chainT=0;f.comboIdx=0;
+      ouDashPerform(f);return true;
+    }
+  }
   if(f.c.id==='lie'&&key==='o'&&f.boxerArena){
     if(!boxerCanTrigger(f)||!boxerDetonateReady(f))return false;
     boxerDetonate(f);armStageCooldown(f,'o');return true;
@@ -1347,6 +1472,17 @@ function startSkill(f,key){
     f.state==='pulled'||f.state==='downed'||f.state==='getup'||f.state==='frozen';
   if(key==='l'){if(!controlled&&!canAct(f))return false;}
   else if(!canAct(f))return false;
+  /* 夜 U 是预判反击，不进入通用 cast：按键当帧开窗、当帧出特效，
+     没有可被受击清掉的起手状态，也不会打断当前站姿、跑动或跳跃。 */
+  if(f.c.id==='ye'&&key==='u'){
+    f.cd[key]=s.cd;castEffect(f,key);return true;
+  }
+  /* 偶 U 没有本体挥手的施法前摇：按键当帧掷出，演出全部属于傀儡的飞行与落地。 */
+  if(f.c.id==='ou'&&key==='u'&&!f.isPuppet){
+    puppetActivate(f);
+    if(f.puppet&&f.puppet.active)return true;
+    return false;
+  }
   if(f.c.id==='lie'&&key==='i'){startBoxerCombo(f,1);return true;}
   if(usesDelayedCooldown(f,key)){f.stagePending[key]=true;f.cd[key]=0;}
   else f.cd[key]=s.cd;
@@ -1454,6 +1590,14 @@ function startSkill(f,key){
       for(var bs=0;bs<8;bs++)P({x:cx0+f.facing*rnd(20,68),y:cy0+rnd(-26,26),
         vx:-f.facing*rnd(70,180),vy:rnd(-20,20),g:0,drag:1.8,life:.20,
         size:rnd(1.8,3.2),color:bs%3?col0:col1,type:'streak'});
+    }else if(f.c.id==='ou'){
+      /* 偶的起手只抽紧指间丝，不套通用法阵，也不放大圆环盖住后续轨迹。 */
+      sfx('swing',.48);
+      for(var ot=0;ot<5;ot++)silkLineFx(cx0-f.facing*36,cy0-28+ot*13,
+        cx0+f.facing*(46+ot*7),cy0-42+ot*17,ot%2?col0:col1,'#ffffff',.20);
+      for(var ob=0;ob<9;ob++)P({x:cx0+rnd(-24,24),y:cy0+rnd(-35,35),
+        vx:f.facing*rnd(60,180),vy:rnd(-90,90),g:0,drag:1.5,life:rnd(.14,.28),
+        size:rnd(1.2,2.8),color:ob%3?col0:col1,type:'streak'});
     }else{
       sfx('swingHeavy');
       sigilFx(cx0,cy0,76,col1,.5);
@@ -1615,7 +1759,7 @@ function breakFree(f){
        对手站在雷影反击架势里也照打，不会被反手打成眩晕。
        （以前这里写着「解控也是受击，走反击结算」，结果解控按下去反而被眩晕，
        免疫形同虚设。） */
-    var dmg=wasGuard?11:7;
+    var dmg=(wasGuard?11:7)*attackScale(f);
     {
       o.hp=Math.max(0,o.hp-dmg);o.flash=1;
       hitSpark(o.x,o.y-95,col,f.facing,wasGuard);
@@ -1868,33 +2012,33 @@ function updateCharge(f,dt){
      rock   碎石粒子——会翻滚、落地会弹
    ------------------------------------------------------------------ */
 function quakeFx(x,gy,r,c,c2,life){
-  effects.push({kind:'quake',x:x,gy:gy||GROUND,r:r||140,color:c||'#3d6b58',
+  fxPush(effects,{kind:'quake',x:x,gy:gy||GROUND,r:r||140,color:c||'#3d6b58',
     color2:c2||'#dcff9e',life:life||.4,max:life||.4,seed:Math.random()*99});
 }
 function spikeFx(x,gy,h,w,n,c,c2,life){
-  effects.push({kind:'spike',x:clamp(x,40,W-40),gy:gy||GROUND,h:h||150,w:w||70,
+  fxPush(effects,{kind:'spike',x:clamp(x,40,W-40),gy:gy||GROUND,h:h||150,w:w||70,
     n:n||3,color:c||'#20473a',color2:c2||'#a4ffcb',
     life:life||.44,max:life||.44,seed:Math.random()*99});
 }
 function gravFx(x,y,r,c,c2,life){
-  effects.push({kind:'grav',x:x,y:y,r:r||104,color:c||'#45d39a',
+  fxPush(effects,{kind:'grav',x:x,y:y,r:r||104,color:c||'#45d39a',
     color2:c2||'#dcff9e',life:life||.5,max:life||.5,seed:Math.random()*99});
 }
 /* 炎 · 火焰柱：U「焚天·焰锋」的柱体。y 是柱底（胸口高度），len 是长度，
    fill 从 0 涨到 1 做出「往上长出来」的过程。 */
 function flameColFx(x,y,len,w,c,c2,life){
-  effects.push({kind:'flameCol',x:x,y:y,len:len,w:w||30,fill:0,
+  fxPush(effects,{kind:'flameCol',x:x,y:y,len:len,w:w||30,fill:0,
     color:c||'#ff8a3d',color2:c2||'#ffe6b0',life:life||.5,max:life||.5});
 }
 /* 炎 · 火团：普攻拖尾的实心火。每帧一颗、寿命极短，叠成一条火带 */
 function flamePuffFx(x,y,r,c,c2,life){
-  effects.push({kind:'flamePuff',x:x,y:y,r:r||14,
+  fxPush(effects,{kind:'flamePuff',x:x,y:y,r:r||14,
     color:c||'#ff5a1e',color2:c2||'#ffd07a',life:life||.26,max:life||.26});
 }
 /* 炎 · 下劈火弧：半径 + 角度从 a0 扫向 a1，靠 grow 逐帧「扫出来」。
    U 的焰锋砸下来时用它画那把巨刀扫过的轨迹。 */
 function flameSlashFx(x,y,r,a0,a1,c,c2,life){
-  effects.push({kind:'flameSlash',x:x,y:y,r:r||120,a0:a0,a1:a0,a1F:a1,grow:0,
+  fxPush(effects,{kind:'flameSlash',x:x,y:y,r:r||120,a0:a0,a1:a0,a1F:a1,grow:0,
     color:c||'#ff8a3d',color2:c2||'#ffe6b0',life:life||.32,max:life||.32});
 }
 /* 炎 · 焰锋「下劈」的刀身本体。
@@ -1913,7 +2057,7 @@ var YAN_SWEEP=2.356194490192345;
 function yanBladeFx(x,y,len,dir,rise,swing,hold,c,c2,w){
   rise=rise||.13;swing=swing||.20;hold=hold||.16;
   var tot=rise+swing+hold;
-  effects.push({kind:'yanBlade',x:x,y:y,len:len,dir:dir||1,
+  fxPush(effects,{kind:'yanBlade',x:x,y:y,len:len,dir:dir||1,
     w:w||42,rise:rise,swing:swing,hold:hold,life:tot,max:tot,
     color:c||'#ff8a3d',color2:c2||'#ffe6b0'});
 }
@@ -2045,7 +2189,7 @@ function slamDown(f,ht){
   var t=clamp(ht===undefined?1:ht,0,1);
   f._slamFull=(t>=.95);f._slamDmg=0;   /* U 的「满蓄」= 抬到最高 */
   var col=f.c.color,col2=f.c.color2;
-  var dmg=Math.round(lerp(12,28,t));
+  var dmg=Math.round(lerp(12,28,t))*attackScale(f);
   var stun=1.0;                         /* 眩晕固定 1 秒：高度只换伤害 */
   var dropY=o.y-95;                       /* 砸下来之前的高度，用来画那道坠落光柱 */
   /* 锤子是往前砸的（一个收势），人是在原地被砸下去的 ——
@@ -2091,7 +2235,7 @@ function slamDown(f,ht){
   novaFx(hx,GROUND-14,'#ffffff',col2,54,.18);
   crackFx(hx,GROUND,col2,3.2,.72);
   for(var di=0;di<7;di++)afterimages.push({x:o.x,y:lerp(dropY+95,GROUND,(di+1)/8),
-    facing:o.facing,c:o.c,life:.18+di*.03,max:.18+di*.03});
+    facing:o.facing,c:o.c,life:.18+di*.03,max:.18+di*.03,mirrorFx:!!(FX_OWNER&&FX_OWNER.isPuppet)});
   crushFx(o.x,GROUND-92,f,true);
   quakeFx(o.x,GROUND,320,'#3d6b58',col2,.72);
   spikeFx(o.x,GROUND,236,132,5,'#20473a',col2,.62);
@@ -2166,14 +2310,14 @@ function yueQuakeHit(att,def,hx,dmgIn,stunIn){
   var base=(dmgIn===undefined?QUAKE_DMG:Math.round(dmgIn));
   var st=(stunIn===undefined?1.0:stunIn);
   /* 夜的反击架势连震波也奉还 —— 它是「挨到东西就还」，不该因为伤害来源是地面就豁免 */
-  if(def.ctT>0&&!gd){yeCounter(def,att,base,hx,def.y-95);return;}
-  var dmg=base;
+  if(def.ctT>0&&!gd){yeCounter(def,att,base*attackScale(att),hx,def.y-95);return;}
+  var dmg=base*attackScale(att);
   /* 举盾只挡掉一半：这是这一招的立身之本 —— 盾挡得住冲击，挡不住「震」。
      所以它不像别的招那样被 12% 减免吃掉，代价是伤害本来就不高。 */
-  if(gd)dmg=Math.round(dmg*.5);
+  if(gd)dmg*=.5;
   var wasFrozen=(def.state==='frozen');
   var armored=hasSuperArmor(def);
-  if(wasFrozen)dmg=Math.round(dmg*1.3);
+  if(wasFrozen)dmg*=1.3;
   dmg=absorbShield(def,dmg);
   def.hp=Math.max(0,def.hp-dmg);def.flash=1;
   if(!gd&&dmg>0)att._slamHitOpen=true;
@@ -2302,20 +2446,20 @@ function yueSlam(f,pr){
    烈 · 绯金拳击：蓄力轰拳 / 三段连按 / 炽斗拳台
    ================================================================== */
 function punchFx(x,y,dir,r,c,c2,life){
-  effects.push({kind:'punch',x:x,y:y,dir:dir||1,r:r||72,
+  fxPush(effects,{kind:'punch',x:x,y:y,dir:dir||1,r:r||72,
     color:c||'#ff3e6c',color2:c2||'#ffe6a1',life:life||.26,max:life||.26,
     seed:Math.random()*99});
 }
 function wallCrashFx(x,y,dir,power){
-  effects.push({kind:'wallCrash',x:x,y:y,dir:dir,power:power,
+  fxPush(effects,{kind:'wallCrash',x:x,y:y,dir:dir,power:power,
     color:'#ff3e6c',color2:'#ffe6a1',life:.44,max:.44});
 }
 function arenaBlastFx(r){
-  effects.push({kind:'arenaBlast',x:r.left,y:GROUND-180,w:r.right-r.left,h:180,
+  fxPush(effects,{kind:'arenaBlast',x:r.left,y:GROUND-180,w:r.right-r.left,h:180,
     color:'#ff3e6c',color2:'#ffe6a1',life:.48,max:.48});
 }
 function boxerHookFx(x,y,dir,stage,beat,arena){
-  effects.push({kind:'boxerHook',x:x,y:y,dir:dir,stage:stage,beat:beat,
+  fxPush(effects,{kind:'boxerHook',x:x,y:y,dir:dir,stage:stage,beat:beat,
     arena:arena,r:52+stage*12+beat*7,life:arena?.29:.22,max:arena?.29:.22});
 }
 function boxerPhantomFx(f,n,beat,hand,arena){
@@ -2324,7 +2468,7 @@ function boxerPhantomFx(f,n,beat,hand,arena){
   var count=n+2;
   for(var k=0;k<count;k++){
     var fan=k-(count-1)*.5,life=.25+k*.032+(n===3?.035:0);
-    effects.push({kind:'boxerPhantom',dir:f.facing,ang:hand.ang,stage:n,beat:beat,echo:k,
+    fxPush(effects,{kind:'boxerPhantom',dir:f.facing,ang:hand.ang,stage:n,beat:beat,echo:k,
       x:hand.x+f.facing*(8+k*7),y:hand.y+fan*13,
       px:hand.x-f.facing*(58+k*15+n*5),py:hand.y+fan*19+(beat%2?-13:13),
       arena:arena,delay:k*.10,life:life,max:life});
@@ -2395,7 +2539,7 @@ function boxerMotionTrail(f,stage,beat){
   var pt=boxerHandWorld(f,active.side,p),prev=f._boxerTrailPoint;
   var arena=!!(f.boxerArena&&f.boxerArena.t>0);
   if(prev&&Math.abs(pt.x-prev.x)+Math.abs(pt.y-prev.y)<190){
-    effects.push({kind:'boxerFist',x:pt.x,y:pt.y,px:prev.x,py:prev.y,
+    fxPush(effects,{kind:'boxerFist',x:pt.x,y:pt.y,px:prev.x,py:prev.y,
       ang:pt.ang,dir:f.facing,stage:stage||1,beat:beat||0,arena:arena,
       power:active.power,life:arena?.18:.13,max:arena?.18:.13});
     for(var mt=0;mt<2;mt++)P({x:pt.x-f.facing*rnd(0,24),y:pt.y+rnd(-10,10),
@@ -2692,7 +2836,7 @@ function castEffectLie(f,o,key,col,col2){
       fxSize:116+power*38,fxLife:.34});
     f.vx=-f.facing*(45+power*45);
     var punchHand=boxerHandWorld(f,'B');
-    effects.push({kind:'boxerFist',x:punchHand.x,y:punchHand.y,
+    fxPush(effects,{kind:'boxerFist',x:punchHand.x,y:punchHand.y,
       px:f.x-f.facing*24,py:f.y-91,ang:punchHand.ang,dir:f.facing,
       stage:4,beat:2,arena:!!f.boxerArena,power:1.3+power*.25,life:.22,max:.22});
     punchFx(punchHand.x,punchHand.y,f.facing,94+power*44,col,col2,.32);
@@ -2724,8 +2868,10 @@ function castEffectLie(f,o,key,col,col2){
   }
 }
 function updateBoxerArenas(dt){
+  var prevFx=FX_OWNER;
   for(var i=0;i<fighters.length;i++){
-    var f=fighters[i],r=f&&f.boxerArena;if(!r)continue;
+    var f=combatAvatar(fighters[i]),r=f&&f.boxerArena;if(!r)continue;
+    FX_OWNER=f;
     var o=other(f);r.t-=dt;r.flashL=Math.max(0,r.flashL-dt*5);r.flashR=Math.max(0,r.flashR-dt*5);
     r.pressure=Math.max(0,(r.pressure||0)-dt*3.2);
     if(r.t<=0||!o||o.hp<=0||f.hp<=0){
@@ -2742,10 +2888,11 @@ function updateBoxerArenas(dt){
       else if(p.x>hi){p.x=hi;p.vx=Math.min(0,p.vx);r.flashR=1;}
     }
   }
+  FX_OWNER=prevFx;
 }
 function drawBoxerArenas(){
   for(var i=0;i<fighters.length;i++){
-    var f=fighters[i];if(!f||f.c.id!=='lie')continue;
+    var f=combatAvatar(fighters[i]);if(!f||f.c.id!=='lie')continue;
     var r=f.boxerArena,o=other(f);
     if(!r&&f.cd.o<=0&&o&&Math.abs(o.x-f.x)<=BOXER_RING_RANGE&&canAct(f)){
       g.save();g.globalAlpha=.24;g.strokeStyle=f.c.color2;g.setLineDash([5,9]);
@@ -2753,7 +2900,7 @@ function drawBoxerArenas(){
       g.setLineDash([]);g.restore();
     }
     if(!r)continue;
-    var a=clamp(r.t/.30,0,1)*clamp((r.max-r.t)/.18,0,1);
+    var a=clamp(r.t/.30,0,1)*clamp((r.max-r.t)/.18,0,1)*(f.isPuppet?.58:1);
     var left=r.left,right=r.right,width=right-left,cx=(left+right)/2;
     var heat=(r.pressure||0),pulse=.5+.5*Math.sin(game.time*9);
     g.save();g.globalAlpha=a;
@@ -2810,10 +2957,539 @@ function drawBoxerArenas(){
   }
 }
 
+/* ============================ 偶 · 双体与丝线系统 ============================ */
+function silkLineFx(x1,y1,x2,y2,c,c2,life){
+  fxPush(effects,{kind:'silk',x:(x1+x2)/2,y:(y1+y2)/2,x1:x1,y1:y1,x2:x2,y2:y2,
+    color:c||'#c78cff',color2:c2||'#ffe1a6',life:life||.32,max:life||.32,seed:Math.random()*20});
+}
+function ouNormalHitFx(f,o,x,y,m){
+  /* 本体普攻专属的魔幻命中：悬丝符印、交叉缝线与收束丝光。
+     不加通用白色椭圆，也不污染镜像所复制角色的命中语汇。 */
+  var idx=m.idx||0,heavy=idx===3,life=.32+idx*.045;
+  fxPush(effects,{kind:'ouSigil',x:x,y:y,life:life,max:life,
+    radius:48+idx*17,rot:f.facing*(idx*.37+.12),idx:idx,
+    color:f.c.color,color2:f.c.color2,seed:Math.random()*6.283});
+  for(var s=0;s<5+idx;s++){
+    var sy=y-48+s*(96/(4+idx));
+    silkLineFx(x-42-idx*5,sy+f.facing*8,x+42+idx*5,sy-f.facing*8,
+      s%2?f.c.color:f.c.color2,'#ffffff',.20+idx*.025);
+  }
+  for(var i=0;i<12+idx*4;i++){
+    var a=i*Math.PI*2/(12+idx*4)+rnd(-.12,.12),sp=rnd(90,heavy?360:250);
+    P({x:x+Math.cos(a)*rnd(4,18),y:y+Math.sin(a)*rnd(4,22),
+      vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-rnd(25,105),g:-35,drag:1.7,
+      life:rnd(.20,.42),size:rnd(1.4,3.5),color:i%4===0?'#ffffff':(i%2?f.c.color:f.c.color2),
+      type:i%3?'spark':'streak'});
+  }
+  /* 终段额外把符印上下钉牢，读作断帛而不是普通爆点。 */
+  if(heavy)for(var v=0;v<4;v++)silkLineFx(x+(v-1.5)*14,y-92,x-(v-1.5)*14,y+88,
+    v%2?f.c.color:f.c.color2,'#ffffff',.34);
+  sfx('glass',heavy?.34:.18);
+}
+function resetOuNormal(f){
+  f.chainT=0;f.comboIdx=0;f.chainBreak=true;f.comboCount=0;f.comboShow=0;
+  f.moveHit=false;f.moveHitCount=0;
+}
+function ouUsesThreadNormal(f){
+  /* 双偶镜像复制的是偶自己的操丝普攻；其他七类镜像仍用原角色骨架。 */
+  return !!(f&&f.c&&f.c.id==='ou'&&(!f.isPuppet||f.mirrorOf==='ou'));
+}
+function puppetActivate(master){
+  if(!master||master.c.id!=='ou'||master.isPuppet||master.puppetReturning||
+     master.puppet&&master.puppet.active)return;
+  var enemyMaster=fighters[1-master.side],source=combatAvatar(enemyMaster);
+  if(!source)return;
+  var p=new Fighter(master.side,source.ci);
+  p.isPuppet=true;p.puppetOwner=master;p.mirrorOf=source.c.id;p.mirrorRoot=enemyMaster.c.id;
+  p.dmgScale=PUPPET_DMG_SCALE;
+  /* 只派生调色板，不改对手或角色表：武器、体型、服装与技能结构完整保留。 */
+  p.c=Object.create(source.c);p.c.mirror=true;p.c.mirrorOf=source.c.id;
+  var tints=[['color','#c78cff',.34],['color2','#f4e7ff',.24],['glow','#a96cff',.48],
+    ['armor','#765493',.34],['trim','#e4c6ff',.34],['cloth','#403353',.28],['skin','#c4a9d4',.26]];
+  for(var ti=0;ti<tints.length;ti++){
+    var tk=tints[ti][0],base=source.c[tk]||(tk==='glow'?source.c.color:null);
+    if(base)p.c[tk]=hexMix(base,tints[ti][1],tints[ti][2]);
+  }
+  if(source.c.haft)p.c.haft=hexMix(source.c.haft,'#8d68aa',.34);
+  p.normals=source.normals;p.skills=source.skills||master.skills;
+  p.maxHp=PUPPET_HP;p.hp=PUPPET_HP;p.hpDisp=PUPPET_HP;
+  p.x=master.x;p.y=GROUND;p.facing=master.facing;p.facingOld=p.facing;
+  p.cd={u:0,i:0,o:0,l:0};p.stagePending={u:false,i:false,o:false,l:false};
+  var ex=clamp(master.x+master.facing*250,86,W-86);
+  p.puppetLaunch={t:0,dur:.32,sx:master.x,sy:GROUND,ex:ex,dir:master.facing,hit:false,spin:0,trail:0};
+  master.puppet={active:true,entity:p,t:PUPPET_DURATION,max:PUPPET_DURATION};
+  master.cd.u=0;master.stagePending.u=true;
+  if(master.puppetThrow&&master.puppetThrow.target)releaseOuDrag(master.puppetThrow.target,false);
+  master.puppetThrow=null;
+  for(var pt=puppetThrows.length-1;pt>=0;pt--)if(puppetThrows[pt].owner===master)puppetThrows.splice(pt,1);
+  master.state='idle';master.stateT=0;master.cast=null;master.move=null;master.vx=0;master.vy=0;
+  master.bufKey=null;master.bufT=0;master.rot=0;master.rotAcc=0;master.rotTick=0;master.rotSrc=null;
+  master.burnT=0;master.burnDps=0;master.burnAcc=0;master.burnSrc=null;
+  master.burnMT=0;master.burnMTick=0;master.burnMN=0;master.burnMSrc=null;
+  master.markT=0;master.shiLink=null;master.delay=[];master.stunT=0;master.hurtT=0;
+  for(var i=0;i<24;i++){
+    var a=i*Math.PI*2/24;
+    P({x:master.x+Math.cos(a)*24,y:master.y-96+Math.sin(a)*54,
+      vx:Math.cos(a)*rnd(90,260)+master.facing*180,vy:Math.sin(a)*rnd(90,260)-40,g:0,drag:1.5,
+      life:rnd(.22,.46),size:rnd(1.6,3.6),color:i%3?master.c.color:master.c.color2,type:'streak'});
+  }
+  for(var j=0;j<5;j++)silkLineFx(master.x-master.facing*54,master.y-138+j*13,
+    master.x+master.facing*76,master.y-126+j*18,master.c.color,master.c.color2,.34);
+  ringFx(master.x,GROUND-5,master.c.color2,150,.26,3,.18);
+  sfx('blink',.8);sfx('swingHeavy',.8);freezeT=Math.max(freezeT,.045);shake=Math.max(shake,6);
+}
+function updatePuppetLaunch(p,dt){
+  var l=p.puppetLaunch;if(!l)return;
+  l.t+=dt;l.trail-=dt;
+  var q=clamp(l.t/l.dur,0,1),e=1-Math.pow(1-q,3);
+  p.x=lerp(l.sx,l.ex,e);p.y=GROUND-Math.sin(q*Math.PI)*92;
+  p.ground=false;p.state='jump';p.stateT+=dt;p.vx=0;p.vy=0;
+  l.spin=l.dir*q*Math.PI*2;
+  if(l.trail<=0){
+    l.trail=.035;afterimages.push({x:p.x-p.facing*22,y:p.y,facing:p.facing,c:p.c,life:.20,max:.20,mirrorFx:true});
+    for(var t=0;t<3;t++)P({x:p.x-l.dir*rnd(18,48),y:p.y-rnd(50,140),
+      vx:-l.dir*rnd(240,520),vy:rnd(-80,80),g:0,drag:1.5,life:rnd(.10,.22),size:rnd(1.5,3.4),
+      color:t===0?'#ffffff':(t===1?'#c78cff':'#ffe1a6'),type:'streak'});
+  }
+  var master=p.puppetOwner,o=other(p);
+  /* 掷出后始终读取敌人方向；落地帧再锁定一次，绝不在站稳后背对对手。 */
+  if(o&&o.state!=='ko')p.facing=sign(o.x-p.x)||p.facing;
+  if(!l.hit&&master&&o&&o.state!=='ko'&&Math.abs(p.x-o.x)<56&&p.y>o.y-190&&p.y<o.y+16){
+    l.hit=true;
+    var launchHit=applyHit(master,o,{dmg:16,kb:310,hitstun:.42,hitstop:.085,shake:12,idx:2,
+      name:'启偶·飞撞',color:'#c78cff',color2:'#ffe1a6',noHitFlash:true},o.x,o.y-100);
+    if(launchHit)ouNormalHitFx(master,o,o.x,o.y-100,{idx:2});
+    ringFx(o.x,o.y-100,'#ffffff',150,.18,5,.7);
+    for(var j=0;j<7;j++)silkLineFx(master.x,master.y-120+j*8,o.x,o.y-136+j*12,
+      j%2?'#c78cff':'#ffe1a6','#ffffff',.24);
+    for(var k=0;k<18;k++){
+      var a=k*Math.PI*2/18;
+      P({x:o.x,y:o.y-100,vx:Math.cos(a)*rnd(220,520),vy:Math.sin(a)*rnd(170,410),g:160,drag:1.4,
+        life:rnd(.14,.32),size:rnd(1.5,3.6),color:k%3?'#c78cff':'#ffffff',type:'streak'});
+    }
+    sfx('hitHeavy',.85);freezeT=Math.max(freezeT,.075);shake=Math.max(shake,11);
+  }
+  if(q>=1){
+    p.x=l.ex;p.y=GROUND;p.ground=true;p.state='idle';p.stateT=0;p.puppetLaunch=null;
+    if(o&&o.state!=='ko'){
+      var landFacing=sign(o.x-p.x)||p.facing;
+      if(p.facing!==landFacing)p.turnT=.16;
+      p.facing=landFacing;p.facingOld=landFacing;
+    }
+    /* 第二段：落地踩击。与飞行撞击各自独立命中，贴身吃两段，落点附近也能被踩中。 */
+    if(master&&o&&o.state!=='ko'&&Math.abs(o.x-p.x)<112&&Math.abs(o.y-GROUND)<150){
+      var landHit=applyHit(master,o,{dmg:10,kb:190,hitstun:.38,hitstop:.07,shake:10,idx:2,
+        name:'启偶·踏地',color:'#c78cff',color2:'#ffe1a6',noHitFlash:true},o.x,GROUND-48);
+      if(landHit)ouNormalHitFx(master,o,o.x,GROUND-48,{idx:1});
+      for(var sl=0;sl<5;sl++)silkLineFx(p.x-92,GROUND-10-sl*13,p.x+92,GROUND-18-sl*11,
+        sl%2?'#c78cff':'#ffe1a6','#ffffff',.24);
+    }
+    ringFx(p.x,GROUND-5,'#e7c8ff',210,.28,4,.20);
+    ringFx(p.x,GROUND-4,'#ffffff',106,.16,2,.16);
+    shocklineFx(p.x,GROUND-8,'#d9b5ff',116,.20,3,.72);
+    dust(p.x,GROUND,9,'#b494c8');
+    for(var d=0;d<18;d++)P({x:p.x+rnd(-30,30),y:GROUND-4,vx:rnd(-240,240),vy:-rnd(90,300),
+      g:420,drag:1.1,life:rnd(.18,.38),size:rnd(1.5,3.5),color:d%3?'#c78cff':'#ffffff',type:'streak'});
+    sfx('hitHeavy',.62);sfx('parry',.35);freezeT=Math.max(freezeT,.045);shake=Math.max(shake,8);
+  }
+}
+function puppetDetachSkills(p){
+  if(!p)return;
+  /* 傀儡离体后不再保留一套“隐形角色”的战场状态。短粒子与命中光效自然淡出，
+     但炮台、毒沼、回旋刃、焰气、弹体和自身通道必须随操控权一起关闭；
+     已挂到敌人身上的灼烧／腐蚀保留其 35% 快照，不在这里误删。 */
+  p.delay.length=0;p.cloneT=0;p.cloneTck=0;p.ctT=0;p.ctAcc=0;p.shiLink=null;
+  p.sweepT=0;p.aimOn=false;p.sniperLockT=0;p.anchor=null;p.boxerArena=null;p.boxerKnockback=null;
+  p.ouO=null;p.turret=null;p.turrets.length=0;p.cast=null;p.move=null;p.bufKey=null;p.bufT=0;
+  var groups=[projs,boomerangs,yanWaves,shiPools];
+  for(var gi=0;gi<groups.length;gi++){
+    var list=groups[gi];
+    for(var i=list.length-1;i>=0;i--)if(list[i].src===p)list.splice(i,1);
+  }
+}
+function puppetFinish(master,destroyed,noRecall){
+  if(!master||!master.puppet||!master.puppet.active)return;
+  var p=master.puppet.entity;
+  if(p&&!noRecall)puppetRecallStart(master,p,destroyed);
+  if(p){
+    puppetDetachSkills(p);
+    /* 镜像技能使用独立冷却；回体绝不能把对手的 CD 或分段状态写回偶本体。 */
+    for(var i=0;i<(destroyed?28:18);i++){
+      var a=rnd(0,6.283),sp=rnd(100,destroyed?420:260);
+      P({x:p.x,y:p.y-96,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-70,g:330,drag:1.1,
+        life:rnd(.24,.58),size:rnd(2,5),color:i%3?master.c.color:master.c.color2,
+        type:i%2?'shard':'streak',rot:a,vr:rnd(-8,8)});
+    }
+    for(var j=0;j<5;j++)silkLineFx(p.x,p.y-140+j*22,master.x,master.y-106+j*4,
+      master.c.color,master.c.color2,destroyed?.24:.42);
+  }
+  master.puppet.active=false;master.puppet.entity=null;master.puppet=null;
+  if(noRecall)master.puppetReturning=null;
+  master.state='idle';master.stateT=0;master.cast=null;master.move=null;master.vx=0;master.vy=0;
+  master.y=GROUND;master.ground=true;master.bufKey=null;master.bufT=0;
+  master.invuln=Math.max(master.invuln,.18);
+  sfx(destroyed?'hitHeavy':'boomerang',destroyed?.85:.5);
+  if(destroyed){shake=Math.max(shake,12);freezeT=Math.max(freezeT,.07);}
+}
+function puppetRecallStart(master,p,destroyed){
+  var rc={owner:master,c:p.c,sx:p.x,sy:p.y-100,x:p.x,y:p.y-100,
+    ex:master.x,ey:master.y-100,t:0,snapDur:destroyed?.050:.035,dur:destroyed?.17:.15,
+    hit:false,slashT:0,trail:[],fxT:0,dir:sign(master.x-p.x)||master.facing};
+  master.puppetReturning=rc;puppetRecalls.push(rc);
+  /* 先把散开的傀儡猛然压成丝芯。极短绷线不是施法前摇，而是给高速回抽一个力量支点。 */
+  for(var i=0;i<7;i++)silkLineFx(p.x-p.facing*36,p.y-152+i*17,
+    master.x,master.y-142+i*13,i%2?master.c.color:master.c.color2,'#ffffff',.24);
+  for(var j=0;j<26;j++)P({x:p.x+rnd(-24,24),y:p.y-rnd(54,146),
+    vx:(master.x-p.x)*rnd(1.8,3.2),vy:rnd(-90,90),g:0,drag:1.8,
+    life:rnd(.10,.25),size:rnd(1.5,3.8),color:j%3?master.c.color:'#ffffff',type:'streak'});
+  ringFx(p.x,p.y-100,p.c.color2||master.c.color2,112,.16,4,.72);
+  sfx('dash',.95);sfx('boomerang',.88);tone(1040,.18,'sawtooth',.035,170);
+}
+function puppetRecallStrike(r){
+  var f=r.owner,o=other(f);r.hit=true;r.slashT=.24;
+  r.slashX1=r.sx;r.slashY1=r.sy;r.slashX2=r.ex;r.slashY2=r.ey;
+  /* 丝刃沿傀儡到本体的真实直线展开：地面可横收，空中自然形成斜线。 */
+  var dx=r.slashX2-r.slashX1,dy=r.slashY2-r.slashY1,len=Math.hypot(dx,dy)||1;
+  if(o&&o.state!=='ko'){
+    var px=o.x,py=o.y-96,t=clamp(((px-r.slashX1)*dx+(py-r.slashY1)*dy)/(len*len),0,1);
+    var qx=r.slashX1+dx*t,qy=r.slashY1+dy*t;
+    if(Math.hypot(px-qx,py-qy)<78){
+      applyHit(f,o,{dmg:10,kb:190,hitstun:.34,hitstop:.065,shake:8,idx:2,
+        name:'归偶·丝闪',color:f.c.color,color2:f.c.color2,noHitFlash:true},o.x,o.y-100);
+      for(var s=0;s<5;s++)silkLineFx(o.x-82,o.y-142+s*19,o.x+82,o.y-142+s*19,
+        s%2?f.c.color:f.c.color2,'#ffffff',.20);
+      ringFx(o.x,o.y-98,f.c.color2,104,.16,3,.68);
+      sfx('hitHeavy',.72);
+    }
+  }
+  freezeT=Math.max(freezeT,.025);shake=Math.max(shake,4);
+  sfx('swingHeavy',.66);
+}
+function updatePuppetRecalls(dt){
+  for(var i=puppetRecalls.length-1;i>=0;i--){
+    var r=puppetRecalls[i],f=r.owner;
+    if(!f||f.state==='ko'){if(f)f.puppetReturning=null;puppetRecalls.splice(i,1);continue;}
+    r.t+=dt;r.fxT-=dt;r.slashT=Math.max(0,r.slashT-dt);r.ex=f.x;r.ey=f.y-100;
+    var flyT=Math.max(0,r.t-r.snapDur),q=clamp(flyT/r.dur,0,1),e=q*q*q;
+    /* 无弧线、无漂浮：绷线结束后沿一条顺滑加速的直线狠狠拽回。 */
+    r.x=lerp(r.sx,r.ex,e);r.y=lerp(r.sy,r.ey,e);
+    if(flyT>0){
+      if(!r.hit)puppetRecallStrike(r);
+      r.trail.push({x:r.x,y:r.y});if(r.trail.length>16)r.trail.shift();
+      if(r.fxT<=0){
+        r.fxT=.014;
+        for(var k=0;k<4;k++)P({x:r.x+rnd(-8,8),y:r.y+rnd(-10,10),
+          vx:(r.sx-r.ex)*rnd(2.8,4.4),vy:rnd(-45,45),g:0,drag:1.8,life:rnd(.08,.17),
+          size:rnd(1.4,3.3),color:k===0?'#ffffff':(k===1?f.c.color:f.c.color2),type:'streak'});
+      }
+    }
+    if(q>=1){
+      ringFx(f.x,f.y-100,f.c.color2,88,.14,4,.70);
+      for(var j=0;j<10;j++)P({x:f.x,y:f.y-rnd(72,132),vx:rnd(-210,210),vy:rnd(-130,90),
+        g:140,drag:1.6,life:rnd(.10,.23),size:rnd(1.4,3.2),color:j%2?f.c.color:f.c.color2,type:'streak'});
+      sfx('parry',.62);tone(145,.10,'triangle',.045,72);shake=Math.max(shake,4);
+      f.puppetReturning=null;puppetRecalls.splice(i,1);
+      /* 与背饰恢复同一帧开始计时：飞行、持续和回收期间 cd.u 始终为 0。 */
+      armStageCooldown(f,'u');
+    }
+  }
+}
+function updatePuppetMaster(f,dt){
+  var ps=f.puppet;if(!ps||!ps.active)return;
+  ps.t=Math.max(0,ps.t-dt);
+  f.state='idle';f.stateT+=dt;f.vx=0;f.cast=null;f.move=null;
+  for(var k in f.cd)if(f.cd[k]>0)f.cd[k]=Math.max(0,f.cd[k]-dt);
+  f.hpDisp=lerp(f.hpDisp,f.hp,clamp(dt*4,0,1));f.stamina=Math.min(100,f.stamina+26*dt);
+  if(ps.t<=0)puppetFinish(f,false);
+}
+function puppetThrowStart(f){
+  var th={owner:f,x:f.x+f.facing*34,y:f.y-108,sx:f.x,sy:f.y-108,dir:f.facing,
+    phase:'out',t:0,dur:.30,dist:390,hit:false,spin:0,trail:[],fxT:0,target:null,arc:1};
+  var target=other(f);
+  /* 近距离降低弧线，贴脸不会从敌人头顶飞过；远距离仍保留完整抛掷感。 */
+  if(target)th.arc=clamp(Math.abs(target.x-th.sx)/260,.14,1);
+  puppetThrows.push(th);f.puppetThrow=th;
+  /* 起手先把线甩开：不是手上凭空出现一只木偶，而是整团丝刃被掷出去。 */
+  for(var s=0;s<4;s++)silkLineFx(f.x-f.facing*18,f.y-142+s*17,
+    f.x+f.facing*(86+s*10),f.y-136+s*13,f.c.color,s%2?f.c.color2:'#ffffff',.24+s*.025);
+  for(var i=0;i<18;i++)P({x:f.x+f.facing*rnd(12,58),y:f.y-rnd(72,144),
+    vx:f.facing*rnd(180,480),vy:rnd(-190,90),g:80,drag:1.4,life:rnd(.12,.30),
+    size:rnd(1.4,3.4),color:i%3?f.c.color:f.c.color2,type:'streak'});
+  ringFx(f.x+f.facing*30,f.y-106,f.c.color2,94,.20,3,.66);
+  sfx('boomerang',.9);sfx('swingHeavy',.42);
+}
+function releaseOuDrag(f,returnPuppet){
+  if(!f||!f.ouDrag)return;
+  var th=f.ouDrag.throw;f.ouDrag=null;
+  if(th&&returnPuppet){th.target=null;th.phase='return';th.t=0;th.rx=th.x;th.ry=th.y;}
+}
+function puppetPullHit(th,o){
+  var f=th.owner;if(th.hit||!o)return;
+  th.hit=true;
+  var wasGuard=guarding(o,f),wasArmor=hasSuperArmor(o);
+  var hit=applyHit(f,o,{dmg:12,kb:0,hitstun:.34,hitstop:.065,shake:8,idx:2,
+    name:'牵偶·贴缚',color:f.c.color,color2:f.c.color2,noHitFlash:true},o.x,o.y-96);
+  if(hit)ouNormalHitFx(f,o,o.x,o.y-96,{idx:2});
+  if(hit&&o.hp>0&&o.state!=='ko'){
+    /* 第一段只贴住，第二段才拖拽。防御和霸体照样被位移，但原动作在结束后恢复。 */
+    th.phase='latch';th.t=0;th.target=o;th.spin=-th.dir*.22;
+    o.ouDrag={owner:f,throw:th,phase:'latch',t:0,delay:.14,dur:.22,
+      sx:o.x,tx:o.x,wasGuard:wasGuard,wasArmor:wasArmor,trail:0};
+    o.vx=0;o.vy=0;o.slide=0;
+    th.x=o.x-th.dir*18;th.y=o.y-102;
+    for(var j=0;j<6;j++)silkLineFx(th.x-th.dir*44,o.y-150+j*18,
+      th.x+th.dir*42,o.y-142+j*16,j%2?f.c.color:f.c.color2,'#ffffff',.28);
+    for(var k=0;k<20;k++){
+      var a=k*Math.PI*2/20;
+      P({x:th.x+Math.cos(a)*28,y:th.y+Math.sin(a)*48,
+        vx:-Math.cos(a)*rnd(90,220),vy:-Math.sin(a)*rnd(90,220),g:0,drag:1.8,
+        life:rnd(.14,.30),size:rnd(1.4,3.2),color:k%3?f.c.color:'#ffffff',type:'streak'});
+    }
+    ringFx(o.x,o.y-100,f.c.color2,116,.20,3,.72);
+    sfx('hit',.72);sfx('parry',.42);freezeT=Math.max(freezeT,.055);
+  }else{
+    th.phase='return';th.t=0;th.rx=th.x;th.ry=th.y;
+  }
+  if(wasGuard)sfx('guard',.5);
+}
+function updateOuDrag(f,dt){
+  var d=f.ouDrag;if(!d)return;
+  var owner=d.owner,th=d.throw;
+  if(!owner||owner.state==='ko'||owner.puppet&&owner.puppet.active||f.state==='ko'||f.hp<=0){
+    releaseOuDrag(f,true);return;
+  }
+  d.t+=dt;d.trail-=dt;f.vx=0;f.vy=0;f.ground=true;
+  if(f.flash>0)f.flash=Math.max(0,f.flash-dt*5);
+  if(d.phase==='latch'){
+    var q=clamp(d.t/d.delay,0,1);
+    /* 命中后先往回缩少许，读成「线吃住了」，而不是立即改坐标。 */
+    f.x=d.sx+sign(owner.x-d.sx)*Math.sin(q*Math.PI)*5;f.y=GROUND;
+    th.x=f.x-th.dir*18;th.y=f.y-102;th.spin=-th.dir*(.22+.10*Math.sin(q*Math.PI));
+    if(d.t>=d.delay){
+      d.phase='yank';d.t=0;d.sx=f.x;d.tx=clamp(owner.x+owner.facing*96,86,W-86);
+      th.phase='yank';th.t=0;
+      for(var s=0;s<5;s++)silkLineFx(owner.x,owner.y-142+s*20,
+        f.x,f.y-142+s*17,s%2?owner.c.color:owner.c.color2,'#ffffff',.30);
+      sfx('boomerang',1);tone(150,.18,'sawtooth',.07,70);
+    }
+  }else{
+    var r=clamp(d.t/d.dur,0,1),e=1-Math.pow(1-r,3);
+    f.x=lerp(d.sx,d.tx,e);f.y=GROUND-Math.sin(r*Math.PI)*15;
+    f.facing=sign(owner.x-f.x)||f.facing;f.facingOld=f.facing;
+    th.x=f.x-th.dir*18;th.y=f.y-102;th.spin=-th.dir*.32;
+    if(d.trail<=0){
+      d.trail=.026;
+      afterimages.push({x:f.x+th.dir*12,y:f.y,facing:f.facing,c:f.c,life:.18,max:.18});
+      for(var i=0;i<4;i++)P({x:f.x+th.dir*rnd(12,68),y:f.y-rnd(52,148),
+        vx:th.dir*rnd(220,520),vy:rnd(-80,80),g:0,drag:1.7,life:rnd(.10,.22),
+        size:rnd(1.4,3.2),color:i%2?owner.c.color:owner.c.color2,type:'streak'});
+    }
+    if(r>=1){
+      var oldX=d.sx;
+      f.x=d.tx;f.y=GROUND;f.vx=0;f.vy=0;f.ground=true;
+      if(!d.wasGuard&&!d.wasArmor){f.state='hitstun';f.stateT=0;f.hurtT=Math.max(f.hurtT,.24);}
+      releaseOuDrag(f,true);
+      ouNormalHitFx(owner,f,f.x,f.y-96,{idx:1});
+      silkLineFx(oldX,GROUND-104,f.x,GROUND-104,owner.c.color2,'#ffffff',.24);
+      ringFx(f.x,GROUND-5,owner.c.color2,126,.22,3,.18);
+      dust(f.x,GROUND,7,owner.c.color);
+      for(var k=0;k<14;k++)P({x:f.x,y:f.y-rnd(54,138),
+        vx:owner.facing*rnd(90,340),vy:rnd(-160,90),g:240,drag:1.4,life:rnd(.14,.30),
+        size:rnd(1.5,3.5),color:k%3?owner.c.color:'#ffffff',type:'streak'});
+      sfx('hitHeavy',.72);freezeT=Math.max(freezeT,.045);shake=Math.max(shake,8);
+    }
+  }
+}
+function puppetThrowSweep(o,x1,y1,x2,y2){
+  if(!o)return false;
+  /* 无数组 slab 求交：每帧不创建 mins/maxs/orig/delta，减少高速抛偶时的临时对象。 */
+  var dx=x2-x1,dy=y2-y1,t0=0,t1=1,ta,tb,tmp;
+  if(Math.abs(dx)<1e-8){if(x1<o.x-50||x1>o.x+50)return false;}
+  else{
+    ta=(o.x-50-x1)/dx;tb=(o.x+50-x1)/dx;
+    if(ta>tb){tmp=ta;ta=tb;tb=tmp;}
+    t0=Math.max(t0,ta);t1=Math.min(t1,tb);if(t0>t1)return false;
+  }
+  if(Math.abs(dy)<1e-8){if(y1<o.y-176||y1>o.y+12)return false;}
+  else{
+    ta=(o.y-176-y1)/dy;tb=(o.y+12-y1)/dy;
+    if(ta>tb){tmp=ta;ta=tb;tb=tmp;}
+    t0=Math.max(t0,ta);t1=Math.min(t1,tb);if(t0>t1)return false;
+  }
+  return true;
+}
+function updatePuppetThrows(dt){
+  for(var i=puppetThrows.length-1;i>=0;i--){
+    var th=puppetThrows[i],f=th.owner;
+    if(!f||f.state==='ko'||f.puppet&&f.puppet.active){
+      if(th.target)releaseOuDrag(th.target,false);
+      puppetThrows.splice(i,1);if(f)f.puppetThrow=null;continue;
+    }
+    th.t+=dt;th.fxT-=dt;
+    var o=other(f);
+    if(th.phase==='out'){
+      var oldTX=th.x,oldTY=th.y;
+      th.spin+=dt*18;
+      var q=clamp(th.t/th.dur,0,1),e=q*q*(3-2*q);
+      th.x=th.sx+th.dir*th.dist*e;th.y=th.sy-Math.sin(q*Math.PI)*76*(th.arc||1);
+      th.trail.push({x:th.x,y:th.y,rot:th.spin});if(th.trail.length>8)th.trail.shift();
+      if(th.fxT<=0){
+        th.fxT=.028;
+        for(var t=0;t<3;t++)P({x:th.x-th.dir*rnd(10,46),y:th.y+rnd(-26,26),
+          vx:-th.dir*rnd(180,420),vy:rnd(-55,55),g:0,drag:1.6,life:rnd(.10,.22),
+          size:rnd(1.3,3.1),color:t===0?'#ffffff':(t===1?f.c.color:f.c.color2),type:'streak'});
+      }
+      if(o&&o.state!=='ko'&&puppetThrowSweep(o,oldTX,oldTY,th.x,th.y))puppetPullHit(th,o);
+      else if(q>=1){th.phase='return';th.t=0;th.rx=th.x;th.ry=th.y;}
+    }else if(th.phase==='latch'||th.phase==='yank'){
+      /* 位置由目标的 ouDrag 同步；目标被其他结算击杀时仍要让木偶回到手上。 */
+      if(!th.target||!th.target.ouDrag){th.phase='return';th.t=0;th.rx=th.x;th.ry=th.y;th.target=null;}
+    }else{
+      th.spin+=dt*22;th.trail.push({x:th.x,y:th.y,rot:th.spin});if(th.trail.length>7)th.trail.shift();
+      var r=clamp(th.t/.24,0,1),er=1-Math.pow(1-r,3);
+      th.x=lerp(th.rx,f.x,er);th.y=lerp(th.ry,f.y-104,er)-Math.sin(r*Math.PI)*28;
+      if(th.fxT<=0){th.fxT=.035;silkLineFx(th.x,th.y,f.x,f.y-104,f.c.color,f.c.color2,.14);}
+      if(r>=1){f.puppetThrow=null;puppetThrows.splice(i,1);sfx('parry',.25);continue;}
+    }
+  }
+}
+function ouDashVector(f,st){
+  var dx=0,dy=0;
+  if(game.mode==='ai'&&f.side===1){
+    var target=other(f);dx=target?sign(target.x-f.x):f.facing;
+    /* AI 第二闪抬高、第三闪回压，让最终长线覆盖斜向战斗空间。 */
+    dy=st.step===1?-.82:(st.step===2?.82:0);
+  }else{
+    var map=MAP[f.side];dx=(kd(map.right)?1:0)-(kd(map.left)?1:0);
+    dy=(kd(map.down)?1:0)-(kd(map.up)?1:0);
+  }
+  if(!dx&&!dy)dx=f.facing||1;
+  var len=Math.hypot(dx,dy)||1;return{dx:dx/len,dy:dy/len};
+}
+function ouDashPerform(f){
+  var st=f.ouO;
+  if(!st){
+    st=f.ouO={step:0,remaining:3,phase:'ready',phaseT:0,window:OU_DASH_WINDOW,
+      lock:0,flashT:0,points:[{x:f.x,y:f.y-96}],lines:[],merged:null,mergeT:0,
+      cutT:0,tick:0,tickIndex:0,hits:0};
+  }
+  if(st.phase!=='ready'||st.remaining<=0)return false;
+  var v=ouDashVector(f,st),sx=f.x,sy=f.y,distX=246,distY=196;
+  /* 最新一段闪现决定当前合并线与最终连裁方向；纯竖闪以角色朝向定左右。 */
+  st.dir=v.dx>0?1:(v.dx<0?-1:(f.facing||1));
+  var tx=clamp(sx+v.dx*distX,86,W-86),ty=clamp(sy+v.dy*distY,GROUND-286,GROUND);
+  var x1=sx,y1=sy-96,x2=tx,y2=ty-96;
+  st.lines.push({x1:x1,y1:y1,x2:x2,y2:y2,seed:st.step*1.71+.4});
+  st.points.push({x:x2,y:y2});st.step++;st.remaining--;st.window=OU_DASH_WINDOW;
+  st.phaseT=0;st.flashT=.16;st.lock=.13;
+  for(var a=0;a<7;a++){
+    var q=(a+1)/8;
+    afterimages.push({x:lerp(sx,tx,q),y:lerp(sy,ty,q),facing:sign(v.dx)||f.facing,
+      c:f.c,pose:'dash',life:.34-a*.025,max:.34,mirrorFx:!!f.isPuppet});
+  }
+  f.x=tx;f.y=ty;f.vx=0;f.vy=0;f.ground=ty>=GROUND-1;
+  f.facing=sign(v.dx)||f.facing;f.facingOld=f.facing;f.turnT=.08;
+  f.cast=null;f.state=f.ground?'idle':'fall';f.stateT=0;
+  for(var j=0;j<18;j++){
+    var t=rnd(0,1),off=rnd(-32,32);
+    P({x:lerp(x1,x2,t)-v.dx*off*.25,y:lerp(y1,y2,t)+off,
+      vx:-v.dx*rnd(100,330),vy:-v.dy*rnd(100,330)+rnd(-70,70),g:0,drag:1.8,
+      life:rnd(.16,.34),size:rnd(1.2,3.2),color:j%3?f.c.color:f.c.color2,type:'streak'});
+  }
+  ringFx(x1,y1,f.c.color,72,.20,2,.18);ringFx(x2,y2,f.c.color2,88,.22,2,.20);
+  sfx('blink',.68);tone(620+st.step*150,.10,'triangle',.035,180);
+  var o=other(f);
+  if(o&&o.state!=='ko'&&puppetThrowSweep(o,x1,y1,x2,y2)){
+    var hit=applyHit(f,o,{dmg:6,kb:38,hitstun:.22,hitstop:.025,shake:3,idx:st.step-1,
+      name:'三闪·引丝',color:f.c.color,color2:f.c.color2,noHitFlash:true},o.x,o.y-96);
+    if(hit){ouNormalHitFx(f,o,o.x,o.y-96,{idx:st.step-1});silkLineFx(x1,y1,x2,y2,f.c.color2,'#ffffff',.20);}
+  }
+  if(f.ouO!==st)return true;
+  if(st.step>=2)ouDashMerge(f,st);
+  if(st.remaining<=0){
+    st.phase='cut';st.cutT=0;st.tick=.055;st.tickIndex=0;st.hits=0;
+    freezeT=Math.max(freezeT,.045);shake=Math.max(shake,5);
+    sfx('glass',.58);sfx('parry',.38);
+  }
+  return true;
+}
+/* 永远只比较“当前两段线”的四个端点：
+   第二闪比较 A/B 与 C/D；第三闪比较已合并线两端与新闪现线两端。
+   不翻历史点，不补竖线；主线方向取最新闪现方向，第三闪因此决定最终连裁与防御方向。 */
+function ouDashMerge(f,st){
+  var candidates;
+  if(st.step===2)candidates=st.points;
+  else{
+    var previous=st.merged,current=st.lines[st.lines.length-1];
+    candidates=[{x:previous.x1,y:previous.y1},{x:previous.x2,y:previous.y2},
+      {x:current.x1,y:current.y1},{x:current.x2,y:current.y2}];
+  }
+  var best=-1,bestA=candidates[0],bestB=candidates[1];
+  for(var i=0;i<candidates.length;i++)for(var j=i+1;j<candidates.length;j++){
+    var a=candidates[i],b=candidates[j],d=(a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y);
+    if(d>best){best=d;bestA=a;bestB=b;}
+  }
+  var latest=st.lines[st.lines.length-1],travelDir=st.dir||(latest&&latest.x2<latest.x1?-1:1);st.dir=travelDir;
+  if((travelDir>0&&bestA.x>bestB.x)||(travelDir<0&&bestA.x<bestB.x)){var swap=bestA;bestA=bestB;bestB=swap;}
+  st.merged={x1:bestA.x,y1:bestA.y,x2:bestB.x,y2:bestB.y};st.mergeT=.24;
+  silkLineFx(bestA.x,bestA.y,bestB.x,bestB.y,f.c.color2,'#ffffff',.28);
+  ringFx(bestA.x,bestA.y,f.c.color2,54,.18,2,.18);ringFx(bestB.x,bestB.y,f.c.color2,54,.18,2,.18);
+  sfx('swing',.42);tone(420+st.step*110,.12,'triangle',.028,980);
+}
+function ouDashTick(f,st){
+  if(!st.merged)return;
+  var line=st.merged,o=other(f);st.tickIndex++;
+  var dx=line.x2-line.x1,dy=line.y2-line.y1,len=Math.hypot(dx,dy)||1;
+  /* 从第一跳到最后一跳都检测完整主线；第三闪方向只决定丝线朝向与正背防御。 */
+  if(o&&o.state!=='ko'&&puppetThrowSweep(o,line.x1,line.y1,line.x2,line.y2)){
+    var x=o.x,y=o.y-96;
+      var last=st.tickIndex>=9;
+      var hit=applyHit(f,o,{dmg:4,kb:last?95:18,hitstun:last?.32:.12,hitstop:last?.055:.012,
+        shake:last?6:1.5,idx:last?3:1,name:'断界·连裁',color:f.c.color,color2:'#ffffff',noHitFlash:true,
+        sourceX:line.x1-st.dir*2},x,y);
+    if(hit){
+      st.hits++;ouNormalHitFx(f,o,x,y,{idx:last?3:1});
+        var nx=-dy/len,ny=dx/len;
+      for(var c=0;c<4;c++){
+        var off=(c-1.5)*15;
+        silkLineFx(x-dx/len*38+nx*off,y-dy/len*38+ny*off,
+          x+dx/len*38-nx*off*.45,y+dy/len*38-ny*off*.45,c%2?f.c.color:f.c.color2,'#ffffff',.15);
+      }
+      sfx('swing',last?.52:.24);if(last){sfx('hitHeavy',.62);freezeT=Math.max(freezeT,.055);}
+    }
+  }
+}
+function ouDashEnd(f){
+  if(!f.ouO)return;
+  f.ouO=null;
+  /* 段间和连裁期间本体始终可以移动；收束只清技能，不抢走当前移动或普攻状态。 */
+  if(f.cast&&f.cast.key==='o')f.cast=null;
+  armStageCooldown(f,'o');sfx('parry',.20);
+}
+function updateOuO(f,dt){
+  var st=f.ouO;if(!st)return;
+  st.phaseT+=dt;st.lock=Math.max(0,st.lock-dt);st.flashT=Math.max(0,st.flashT-dt);
+  st.mergeT=Math.max(0,st.mergeT-dt);
+  if(st.phase==='ready'){
+    st.window=Math.max(0,st.window-dt);
+    if(game.mode==='ai'&&f.side===1&&st.lock<=0&&st.phaseT>.32){ouDashPerform(f);return;}
+    if(st.window<=0)ouDashEnd(f);
+  }else if(st.phase==='cut'){
+    st.cutT+=dt;st.tick-=dt;
+    if(st.tick<=0&&st.tickIndex<9){st.tick+=.115;ouDashTick(f,st);}
+    if(f.ouO===st&&st.cutT>=1.12)ouDashEnd(f);
+  }
+}
+function castEffectOu(f,o,key){
+  if(key==='u'){puppetActivate(f);return;}
+  if(key==='i'&&!f.isPuppet){puppetThrowStart(f);return;}
+  if(key==='o')ouDashPerform(f);
+}
 function castEffect(f,key){
   var o=other(f);if(!o)return;
   var col=f.c.color,col2=f.c.color2;
   if(key==='l')return;
+  if(f.c.id==='ou'){castEffectOu(f,o,key);return;}
   if(f.c.id==='lie'){castEffectLie(f,o,key,col,col2);return;}
   if(f.c.id==='yan'){castEffectYan(f,o,key,col,col2);return;}
   if(f.c.id==='lin'){castEffectLin(f,o,key,col,col2);return;}
@@ -2851,7 +3527,7 @@ function castEffect(f,key){
     }
     o.state='pulled';o.pullT=.34;
     o.pullTo=clamp(f.x+f.facing*100,100,W-100);
-    o.pullDmg=blocked?0:16;o.pullSrc=f;
+    o.pullDmg=blocked?0:16*attackScale(f);o.pullSrc=f;
     o.keepGuard=!!blocked;
     o.y=GROUND;o.ground=true;o.vy=0;o.vx=0;o.hurtT=0;
     o.move=null;o.cast=null;o.chainT=0;o.comboIdx=0;
@@ -2909,11 +3585,13 @@ function shiPoolSpawn(f){
   for(var mi=0;mi<shiPools.length;mi++)
     if(shiPools[mi].owner===f.side)mine.push(mi);
   if(mine.length>=2)shiPools.splice(mine[0],1);
-  shiPools.push({owner:f.side,x:f.x,w:196,life:SHI_POOL_T,age:0,tick:0,dmg:12});
+  shiPools.push({owner:f.side,src:f,x:f.x,w:196,life:SHI_POOL_T,age:0,tick:0,dmg:12});
 }
 function updateShiPools(dt){
+  var prevFx=FX_OWNER;
   for(var i=shiPools.length-1;i>=0;i--){
-    var p=shiPools[i],own=fighters[p.owner],foe=fighters[1-p.owner];
+    var p=shiPools[i],own=combatAvatar(fighters[p.owner]),foe=combatAvatar(fighters[1-p.owner]),src=p.src||own;
+    FX_OWNER=src;
     p.age+=dt;p.tick-=dt;
     /* 液面、气泡和破泡由 drawShiPools 连续绘制，不再每帧生成通用光圈。
        少量深色毒滴抛起后落回液面，保持腐蚀感而非烟花感。 */
@@ -2932,9 +3610,9 @@ function updateShiPools(dt){
       /* 对手站上去掉血 + 叠层 */
       if(foe&&foe.hp>0&&foe.state!=='ko'&&foe.state!=='downed'&&
          Math.abs(foe.x-p.x)<p.w*.9){
-        var pd=p.dmg;
+        var pd=p.dmg*attackScale(src);
         foe.hp=Math.max(0,foe.hp-pd);foe.noHitFlash=true;foe.flash=0;
-        foe.rot=(foe.rot||0)+1;foe.rotSrc=own;
+        foe.rot=(foe.rot||0)+1;foe.rotSrc=src;foe.rotScale=attackScale(src);
         addText(foe.x+rnd(-12,12),foe.y-156,String(pd),'#9dff3e',19);
         bubbleFx(foe.x,foe.y-70,3,'#86b34b','#c2e595',24,95);
         if(foe.hp<=0&&own)KO(foe,own);
@@ -2942,18 +3620,19 @@ function updateShiPools(dt){
     }
     /* 沼泽不会自己消失：它只在被 O 引爆时才清掉（见 castEffectShi 的 o 分支） */
   }
+  FX_OWNER=prevFx;
 }
 /* 吸血链：只要链还在，每 0.5 秒抽一次；自己挨打就断（在 applyHit 里清） */
 function shiHeartPoint(f){return {x:f.x+f.facing*5,y:f.y-103};}
 function shiLinkFx(x1,y1,x2,y2,life){
   var sl=life||.12;
-  effects.push({kind:'shiLink',x:(x1+x2)/2,y:(y1+y2)/2,x1:x1,y1:y1,x2:x2,y2:y2,
+  fxPush(effects,{kind:'shiLink',x:(x1+x2)/2,y:(y1+y2)/2,x1:x1,y1:y1,x2:x2,y2:y2,
     color:'#8fd149',color2:'#d9ff9f',life:sl,max:sl,seed:Math.random()*8});
 }
 function updateShiLink(f,dt){
   var lk=f.shiLink;if(!lk)return false;
   lk.tick-=dt;
-  var o=fighters[1-f.side];
+  var o=combatAvatar(fighters[1-f.side]);
   /* 只有两种断法：目标没了，或者拉开到半屏以外。
      「挨打不断」是故意的 —— 这条链是蚀唯一的持续压制。 */
   if(!o||o.state==='ko'||f.state==='ko'){f.shiLink=null;return false;}
@@ -2966,10 +3645,10 @@ function updateShiLink(f,dt){
   shiLinkFx(heart.x,heart.y,bx,by,.12);
   if(lk.tick<=0){
     lk.tick+=.5;
-    var dmg=20,heal=20;
+    var dmg=20*attackScale(f),heal=20;
     /* 举盾也照着连：这一招的价值就在于「防御不能解决它」 */
     o.hp=Math.max(0,o.hp-dmg);o.flash=Math.max(o.flash,.5);
-    o.rot=(o.rot||0)+1;o.rotSrc=f;
+    o.rot=(o.rot||0)+1;o.rotSrc=f;o.rotScale=attackScale(f);
     f.hp=Math.min(f.maxHp,f.hp+heal);
     addText(o.x+rnd(-12,12),o.y-156,String(dmg),'#9dff3e',19);
     addText(f.x+rnd(-12,12),f.y-176,'+'+heal,'#e8ffb8',18);
@@ -3033,8 +3712,9 @@ function castEffectShi(f,o,key,col,col2){
     if(poolN)shake=Math.max(shake,14);
     if(layers<=0&&!poolN){
       venomFx(hx,hy,66,col,col2,.4);
-      o.hp=Math.max(0,o.hp-absorbShield(o,12));o.flash=1;
-      addText(hx,hy-40,'12','#9dff3e',22);
+      var emptyDmg=12*attackScale(f);
+      o.hp=Math.max(0,o.hp-absorbShield(o,emptyDmg));o.flash=1;
+      addText(hx,hy-40,String(emptyDmg),'#9dff3e',22);
       sfx('hit',.6);if(o.hp<=0)KO(o,f);
       toast('★ 溃烂 · 无层可爆');
       return;
@@ -3046,7 +3726,7 @@ function castEffectShi(f,o,key,col,col2){
        差的不是一倍，而是四倍，这样「叠满再爆」才有明确的动机。 */
     var lr=Math.min(1,layers/10);
     var pctDmg=Math.round(o.maxHp*.20*lr*lr);
-    var dmg2=pctDmg+poolDmg;
+    var dmg2=(pctDmg+poolDmg)*attackScale(f);
     if(layers>0&&f.hp>0){
       var hl=Math.round(dmg2*.4);   /* 引爆吸回四成 */
       f.hp=Math.min(f.maxHp,f.hp+hl);
@@ -3158,28 +3838,28 @@ function sweepEnd(f,byHit){
    单发画大，二十几梭叠在一起会糊成一整块白，反而看不出「在扫」。 */
 /* 短促的锥形枪口焰：内外两层硬边火舌，没有光球和魔法环。 */
 function muzzleFlashFx(x,y,ang,power){
-  effects.push({kind:'muzzleFlash',x:x,y:y,ang:ang||0,power:power||1,
+  fxPush(effects,{kind:'muzzleFlash',x:x,y:y,ang:ang||0,power:power||1,
     life:.105,max:.105,seed:rnd(0,6.283)});
 }
 /* O 是单发重狙，和 U 的短促枪焰分开：制退器星芒、侧向泄压焰、
    两层压缩环和向后翻卷的硝烟共同表达「这一枪把空气打穿了」。 */
 function sniperMuzzleFx(x,y,ang,col,col2){
-  effects.push({kind:'sniperMuzzle',x:x,y:y,ang:ang||0,color:col||'#ffb347',
+  fxPush(effects,{kind:'sniperMuzzle',x:x,y:y,ang:ang||0,color:col||'#ffb347',
     color2:col2||'#fff2c8',life:.38,max:.38,seed:rnd(0,6.283)});
 }
 function sniperBlastFx(x,y,dir,col,col2){
-  effects.push({kind:'sniperBlast',x:x,y:y,dir:dir||1,color:col||'#ff8a3d',
+  fxPush(effects,{kind:'sniperBlast',x:x,y:y,dir:dir||1,color:col||'#ff8a3d',
     color2:col2||'#ffe6b0',life:.68,max:.68,seed:rnd(0,6.283)});
 }
 function bulletImpactFx(x,y,ang,power,col){
-  effects.push({kind:'bulletImpact',x:x,y:y,ang:ang||0,power:power||1,
+  fxPush(effects,{kind:'bulletImpact',x:x,y:y,ang:ang||0,power:power||1,
     color:col||'#ffb347',life:power>1?.24:.16,max:power>1?.24:.16,seed:rnd(0,6.283)});
 }
 function sweepAuraFx(f){
-  effects.push({kind:'sweepAura',x:f.x,y:f.y-98,owner:f,life:.22,max:.22,seed:rnd(0,6.283)});
+  fxPush(effects,{kind:'sweepAura',x:f.x,y:f.y-98,owner:f,life:.22,max:.22,seed:rnd(0,6.283)});
 }
 function turretClampFx(x,y){
-  effects.push({kind:'turretClamp',x:x,y:y,life:.38,max:.38});
+  fxPush(effects,{kind:'turretClamp',x:x,y:y,life:.38,max:.38});
 }
 function sweepVolley(f){
   var dir=f.facing,n=f.sweepN||0,guns=xiaoDualMuzzles(f);
@@ -3238,7 +3918,7 @@ function sweepHit(f,heavy){
      反击架势认的是「谁在打我」。这里必须和炮台那条一起改，
      不然子弹能被反射、扫射却能白嫖，规则就自相矛盾了。 */
   if(o.ctT>0&&!gd){
-    yeCounter(o,f,SWEEP_DMG,o.x,o.y-95);
+    yeCounter(o,f,SWEEP_DMG*attackScale(f),o.x,o.y-95);
     return;
   }
   if(heavy){
@@ -3250,7 +3930,7 @@ function sweepHit(f,heavy){
     sfx('hitHeavy',.6);
     return;
   }
-  var d=gd?1:SWEEP_DMG;
+  var d=(gd?1:SWEEP_DMG)*attackScale(f);
   o.hp=Math.max(0,o.hp-absorbShield(o,d));
   /* 扫射走手动结算，必须同时压住通用白椭圆；命中表现只由弹着特效负责。 */
   o.noHitFlash=true;o.flash=0;
@@ -3319,7 +3999,7 @@ function updateSweep(f,dt){
    弧线不是装饰 —— 它把「前后一样远」这件事直接画在地上。 */
 function drawSweepHud(){
   for(var i=0;i<fighters.length;i++){
-    var f=fighters[i];if(!f||f.sweepT<=0)continue;
+    var f=combatAvatar(fighters[i]);if(!f||f.sweepT<=0)continue;
     var x=f.x,y=f.y||GROUND,k=clamp(f.sweepT/SWEEP_DUR,0,1);
     if(!isFinite(x)||!isFinite(y))continue;
     g.save();g.translate(x,y);
@@ -3352,7 +4032,7 @@ function damageTurret(owner,tu,dmg,att){
   if(!tu||tu.hp<=0)return;
   /* 炮台血量是拥有者最大生命的 8%，伤害仍和人一样走 DMG_MUL=4，
      否则一发子弹对人 28、对炮台 7，80 血也要吃 12 发，体感极肉。 */
-  tu.hp=Math.max(0,tu.hp-(dmg||6)*DMG_MUL);
+  tu.hp=Math.max(0,tu.hp-(dmg||6)*attackScale(att)*DMG_MUL);
   tu.flash=1;
   addText(tu.x+rnd(-10,10),tu.y-140,String(Math.round(dmg||6)),'#ffb347',18);
   burst(tu.x,tu.y-84,'#ffb347',4,240);
@@ -3398,7 +4078,7 @@ function turretShoot(f,tu){
      不认的话，往炮台前面一站就能白嫖掉一次免疫，U 就废了。
      奉还对象是硝本人：炮台是死的，反击要打在开枪的人身上才有意义。 */
   if(o.ctT>0&&!guarding(o,f)){
-    yeCounter(o,f,4,o.x,o.y-95);
+    yeCounter(o,f,4*attackScale(f),o.x,o.y-95);
     return;
   }
   /* 每一发都打进受击：炮台从「背景伤害源」变成「真的在压人」。
@@ -3571,7 +4251,7 @@ function drawTurrets(){
      所以这里只用深色装甲 + 一点点色条，把「亮」全部留给炮口和镜头。
      血量 / 四发进度这些必须看清的东西，走 drawTurretHud 画在主画布上。 */
   for(var i=0;i<fighters.length;i++){
-    var f=fighters[i];if(!f)continue;
+    var f=combatAvatar(fighters[i]);if(!f)continue;
     var _list=(f.turrets&&f.turrets.length)?f.turrets:(f.turret?[f.turret]:[]);
     for(var _ti=0;_ti<_list.length;_ti++){
     var tu=_list[_ti],x=tu.x,y=tu.y||GROUND;
@@ -3649,7 +4329,7 @@ function drawTurrets(){
    画在主画布（不经过 bloom），颜色才是真颜色 —— 绿血、红血一眼能分清。 */
 function drawTurretHud(){
   for(var i=0;i<fighters.length;i++){
-    var f=fighters[i];if(!f)continue;
+    var f=combatAvatar(fighters[i]);if(!f)continue;
     var _list=(f.turrets&&f.turrets.length)?f.turrets:(f.turret?[f.turret]:[]);
     for(var _ti=0;_ti<_list.length;_ti++){
     var tu=_list[_ti],x=tu.x,y=tu.y||GROUND;
@@ -3688,9 +4368,10 @@ function drawTurretHud(){
     }
   }
 }
-function drawAims(){
+function drawAims(filter){
   for(var i=0;i<fighters.length;i++){
-    var f=fighters[i];if(!f||!f.aimOn)continue;
+    var f=combatAvatar(fighters[i]);if(!f||!f.aimOn)continue;
+    if(filter==='normal'&&f.isPuppet||filter==='mirror'&&!f.isPuppet)continue;
     var x=f.aimX,y=f.aimY;
     if(!isFinite(x)||!isFinite(y))continue;
     var c=f.c.color2;
@@ -3878,7 +4559,7 @@ function castEffectYe(f,o,key,col,col2){
     chainFx(ox-26,oy,ox+26,oy,col2,.2);
     /* 残像 5 个、越靠起点越淡。8 个等亮等距会在身后铺成一排等高的胶囊 */
     for(var ii=0;ii<5;ii++)afterimages.push({x:lerp(ox,nx,(ii+1)/6),y:GROUND,
-      facing:f.facing,c:f.c,pose:'dash',life:.34-ii*.045,max:.34});
+      facing:f.facing,c:f.c,pose:'dash',life:.34-ii*.045,max:.34,mirrorFx:!!f.isPuppet});
     f.x=nx;f.vx=0;f.vy=0;f.ground=true;f.y=GROUND;
     f.facing=sign(o.x-f.x)||-side;f.facingOld=f.facing;f.turnT=.14;
     f.invuln=Math.max(f.invuln,.18);
@@ -4120,15 +4801,15 @@ function yanComboSlashFx(f,n,px){
   var radii=[150,164,176,205],a=arcs[n-1];
   /* 红焰尾随白刃：先画较宽、较长的火迹，再让实体白月覆盖锋口。
      两层寿命分开，白刃熄灭后仍有一小段红色余焰收势。 */
-  effects.push({kind:'yanFireTrail',x:f.x+f.facing*22,y:f.y-101,
+  fxPush(effects,{kind:'yanFireTrail',x:f.x+f.facing*22,y:f.y-101,
     r:radii[n-1],dir:f.facing,a0:a[0],a1:a[1],step:n,
     seed:Math.random()*20,life:n===4?.60:.43,max:n===4?.60:.43});
-  effects.push({kind:'yanComboSlash',x:f.x+f.facing*22,y:f.y-101,
+  fxPush(effects,{kind:'yanComboSlash',x:f.x+f.facing*22,y:f.y-101,
     r:radii[n-1],dir:f.facing,a0:a[0],a1:a[1],step:n,
     sx:f.x,sy:f.y-103,life:n===4?.44:.30,max:n===4?.44:.30});
 }
 function yanCinderFx(x,dir){
-  effects.push({kind:'yanCinder',x:x,y:GROUND-3,dir:dir,life:.68,max:.68});
+  fxPush(effects,{kind:'yanCinder',x:x,y:GROUND-3,dir:dir,life:.68,max:.68});
   /* 反向爆冲把贴地火浪卷回身后：柔焰翻滚，余烬沿反向抛起，不再生成火刺。 */
   for(var yc=0;yc<28;yc++){
     var ycx=x+dir*rnd(-128,96),ycy=GROUND-rnd(2,32);
@@ -4157,7 +4838,7 @@ function yanUFan(f,c,dt){
        第四刀扩大回旋范围，但保持白月的干净刀面，不再混入地面火焰。 */
     yanComboSlashFx(f,n,px);
     afterimages.push({x:f.x-f.facing*28,y:GROUND,facing:f.facing,c:f.c,
-      life:.17,max:.17});
+      life:.17,max:.17,mirrorFx:!!f.isPuppet});
     for(var k=0;k<8;k++){
       var ka=(n===3?rnd(-2.9,-.1):(n===1?rnd(-2.0,-.45):rnd(-1.1,1.1)));
       P({x:f.x+f.facing*rnd(36,108),y:f.y-100+rnd(-38,38),
@@ -4199,7 +4880,7 @@ function yanUFan(f,c,dt){
    缓慢推进时每 0.18 秒灼一次；再按一次 I 转 fast，速度拉到 1500 并加成伤害。
    它不吃 applyHit 的击退，所以不会把人推走 —— 「站在里面就一直烧」才成立。 */
 function yanWaveSpawn(f){
-  yanWaves.push({owner:f.side,x:f.x+f.facing*66,y:GROUND-6,dir:f.facing,
+  yanWaves.push({owner:f.side,src:f,x:f.x+f.facing*66,y:GROUND-6,dir:f.facing,
     spd:125,h:152,tick:0,sweepX:f.x+f.facing*66,phase:'slow',age:0,life:3.0,dmg:7});
 }
 function yanWaveBoost(f){
@@ -4221,8 +4902,10 @@ function yanWaveBoost(f){
   return false;
 }
 function updateYanWaves(dt){
+  var prevFx=FX_OWNER;
   for(var i=yanWaves.length-1;i>=0;i--){
-    var w=yanWaves[i],own=fighters[w.owner],o=fighters[1-w.owner];
+    var w=yanWaves[i],own=w.src||combatAvatar(fighters[w.owner]),o=combatAvatar(fighters[1-w.owner]);
+    FX_OWNER=own;
     if(!own){yanWaves.splice(i,1);continue;}
     w.age+=dt;w.life-=dt;w.wake=(w.wake||0)-dt;
     var prevX=w.x;
@@ -4231,7 +4914,7 @@ function updateYanWaves(dt){
     /* 独立余焰对象让尾迹留在真实经过的位置，不跟着弹体整体平移。 */
     if(w.wake<=0){
       w.wake=w.phase==='fast'?.022:.038;
-      effects.push({kind:'yanWaveWake',x:w.x-w.dir*24,y:GROUND-3,dir:w.dir,
+      fxPush(effects,{kind:'yanWaveWake',x:w.x-w.dir*24,y:GROUND-3,dir:w.dir,
         h:w.phase==='fast'?142:96,seed:Math.random()*20,life:.48,max:.48});
     }
     /* 每帧三团不同高度的柔焰：前缘向上卷，后缘被速度拉散，绝不描实心火舌。 */
@@ -4270,6 +4953,7 @@ function updateYanWaves(dt){
        不会自己到点蒸发。寿命字段只用来给快进档收尾，不再参与回收判定。 */
     if(w.x<34||w.x>W-34)yanWaves.splice(i,1);
   }
+  FX_OWNER=prevFx;
 }
 
 /* ---- 灼烧印记的两个小演出 ---- */
@@ -4303,7 +4987,7 @@ function yanCastNew(f,o,key,col,col2){
     yanWaveSpawn(f);
     var it=weaponTip(f);
     /* 出刀本身先卷起一道赤红火弧，飞行焰气再从弧尾接出去。 */
-    effects.push({kind:'yanFireTrail',x:f.x+f.facing*18,y:f.y-102,
+    fxPush(effects,{kind:'yanFireTrail',x:f.x+f.facing*18,y:f.y-102,
       r:132,dir:f.facing,a0:-2.42,a1:.28,step:2,seed:Math.random()*20,
       life:.48,max:.48});
     flamePuffFx(it.x,it.y,28,'#c40b18','#ff9d35',.30);
@@ -4570,6 +5254,11 @@ function startFlying(def,att,power){
       life:rnd(.24,.5),size:rnd(3,8),
       color:bq%2?'#ff8a3d':'#ffe6b0',type:'flame'});
     screenBurst('#ff8a3d',.14);
+  }else if(att.c.fx==='silk'){
+    for(var sf=0;sf<6;sf++)silkLineFx(att.x,att.y-132+sf*15,def.x,def.y-128+sf*12,
+      sf%2?col:col2,'#ffffff',.36);
+    burst(def.x,def.y-95,col2,14,390);ringFx(def.x,def.y-95,col,240,.25,4,.68);
+    screenBurst(col,.10);
   }else if(att.c.fx==='impact'){
     /* 烈：拳峰接触点先炸出方角星芒，再用一条速度线交代击飞方向 */
     punchFx(def.x,def.y-95,att.facing,152,col,col2,.42);
@@ -4669,6 +5358,10 @@ function startNormal(f,idx,opt){
           color:gk%3?'#ff8a3d':'#ffe6b0',type:'flame'});
       }
       flamePuffFx(f.x,GROUND-30,26,f.c.glow,f.c.color2,.32);
+    }else if(f.c.fx==='silk'){
+      for(var os=0;os<7;os++)silkLineFx(f.x-f.facing*52,f.y-150+os*17,
+        f.x+f.facing*(92+os*7),f.y-132+os*12,os%2?f.c.color:f.c.color2,'#ffffff',.32);
+      ringFx(f.x,GROUND-5,f.c.color,190,.28,3,.22);
     }else if(f.c.fx==='impact'){
       /* 烈：方角冲击框 + 放射速度线，不借用岩、火或电 */
       punchFx(f.x+f.facing*68,f.y-96,f.facing,138,f.c.color,f.c.color2,.40);
@@ -4706,7 +5399,7 @@ function yeCounter(def,att,rawDmg,hx,hy){
        霸体挨打不掉动作，只掉血；被挡下的也不进眩晕。 */
   var gAtt=guarding(att,def);
   var armored=hasSuperArmor(att);
-  var dmg=Math.max(12,Math.round(Math.max(0,rawDmg||0)*2));
+  var dmg=Math.max(12,Math.round(Math.max(0,rawDmg||0)*2))*attackScale(def);
   if(gAtt)dmg=Math.max(1,Math.round(dmg*.12));
   def.ctT=0;def.ctAcc=0;                 /* 一次性：吃下一击就关窗 */
   def.comboCount=0;def.comboShow=0;
@@ -4786,7 +5479,7 @@ function applyHit(att,def,m,hx,hy){
   /* 硝：只要挨到东西就收枪 —— 包括被防住、被免疫挡下的那一下。
      架枪不该有「先手豁免」，否则站在准星里等人来送就成了最优解。 */
   if(def.aimOn)def.aimOn=false;
-  var gd=(wasFrozen||m.breakGuard)?false:guarding(def,att);
+  var gd=(wasFrozen||m.breakGuard)?false:guarding(def,att,m.sourceX);
   /* ===== 解控免控：优先级最高，压过一切 =====
      这条必须排在夜的反击姿态之前。以前反过来的结果很荒谬：
      解控是为了「脱控」才按的，可它的 2 秒免控竟然会被雷影反击再次打成眩晕 ——
@@ -4798,11 +5491,11 @@ function applyHit(att,def,m,hx,hy){
        等 0.8 秒窗口过去还要吃 9% 反噬。所以反击优先于免控的「吸收」——
        免控照旧不进受击，但挨打这一下改为触发奉还。 */
     if(def.ctT>0&&def.c.id==='ye'){
-      yeCounter(def,att,Math.max(0,m.dmg||0)*DMG_MUL,hx,hy);
+      yeCounter(def,att,Math.max(0,m.dmg||0)*attackScale(att)*DMG_MUL,hx,hy);
       return true;
     }
     /* 免控 2 秒：仍掉血，但不进入受击 / 浮空 / 击飞状态 */
-    var id=Math.max(1,(m.dmg||10)*.5*DMG_MUL);
+    var id=Math.max(1,(m.dmg||10)*.5*attackScale(att)*DMG_MUL);
     id=absorbShield(def,id);
     def.hp=Math.max(0,def.hp-id);def.flash=1;
     hitSpark(hx,hy,'#dcff9e',att.facing,false);
@@ -4819,13 +5512,13 @@ function applyHit(att,def,m,hx,hy){
      排在免控之后、防御之前：免控是「解控」花 20 秒换来的最高级免疫，
      反击是 9 秒的普通架势，两者相撞时必须是前者赢。 */
   if(def.ctT>0&&!gd){
-    yeCounter(def,att,Math.max(0,m.dmg||0)*DMG_MUL,hx,hy);
+    yeCounter(def,att,Math.max(0,m.dmg||0)*attackScale(att)*DMG_MUL,hx,hy);
     return true;
   }
   /* 防御按 12% 削减并向下取整：轻招（如冰棱）被挡下就是不掉血，
      多段小雨点不会靠四舍五入磨穿血条；重招仍会漏 1~2 点 */
   var dmg=gd?(m.dmg||0)*.12:(m.dmg||0);   /* 防御按 12% 削减 */
-  dmg*=DMG_MUL;
+  dmg*=attackScale(att)*DMG_MUL;
   if(wasFrozen)dmg*=1.3;   /* 冰封 = 易伤：受到伤害 +30% */
   dmg*= (att.comboCount>0?Math.max(.7,1-att.comboCount*.04):1);   /* 连段递减，保留小数 */
   /* 烈的拳台只加速不加攻，倍率与台外保持一致。 */
@@ -4881,7 +5574,7 @@ function applyHit(att,def,m,hx,hy){
     var beforeRot=def.rot||0;
     def.rot=Math.min(10,beforeRot+m.rot);   /* 上限 10 层：满层是「该爆了」的信号 */
     if(!(def.rotTick>0))def.rotTick=.5;   /* 新叠上的第一跳从半秒后开始 */
-    def.rotSrc=att;
+    def.rotSrc=att;def.rotScale=attackScale(att);
     if(def.rot>beforeRot){
       addText(def.x+rnd(-10,10),def.y-176,'+'+m.rot,'#9dff3e',17);
       for(var rq=0;rq<m.rot;rq++){
@@ -4895,7 +5588,7 @@ function applyHit(att,def,m,hx,hy){
   /* 炎 · 业火印记：命中就点着，被防御也照点（这是业火最不讲理的一点，
      所以它只持续 3 秒、每跳只有 3 点，靠「压血线」而不是秒人）。 */
   if(att.igniteT>0&&def.hp>0){
-    def.burnMT=3.0;def.burnMSrc=att;def.burnMTick=.5;def.burnMN=0;
+    def.burnMT=3.0;def.burnMSrc=att;def.burnMScale=attackScale(att);def.burnMTick=.5;def.burnMN=0;
     burnMarkFx(def.x,def.y-72);
     /* 火刀命中 = 红雷在对手「身上」直接炸开。
        不能用 boltFx —— 那是「从天劈到落点」的通屏原语，会竖一根几十层楼高的光柱，
@@ -4927,8 +5620,8 @@ function applyHit(att,def,m,hx,hy){
   shake=Math.max(shake,m.shake);
   flash=Math.min(1,flash+(att.c.id==='lie'?(heavy?.16:.09):(heavy?.32:.22)));flashCol=att.c.glow;
   hitSpark(hx,hy,gd?'#bfe6ff':att.c.color,att.facing,heavy,
-    att.c.id==='lie'?'boxing':(att.c.fx==='gun'?'gun':(att.c.fx==='ice'?'ice':(att.c.fx==='bolt'?'bolt':
-    (att.c.fx==='rock'?'rock':(att.c.fx==='fire'?'fire':(att.c.fx==='venom'?'venom':'')))))));
+    att.c.id==='lie'?'boxing':(att.c.fx==='silk'?'silk':(att.c.fx==='gun'?'gun':(att.c.fx==='ice'?'ice':(att.c.fx==='bolt'?'bolt':
+    (att.c.fx==='rock'?'rock':(att.c.fx==='fire'?'fire':(att.c.fx==='venom'?'venom':''))))))));
 
   if(wasFrozen){
     /* 冰封中受击：保持冰封，只掉血 + 易伤标记，不重置冰冻时间 */
@@ -4979,9 +5672,9 @@ function applyHit(att,def,m,hx,hy){
      不然盾还没打光人就已经被打断，这层盾等于没存在过。 */
   if((hasSuperArmor(def)||hadShield)&&!wasFrozen&&def.hp>0){
     hitSpark(hx,hy,att.c.color2,att.facing,(m.heavy!==undefined)?m.heavy:(m.idx===3),
-      att.c.id==='lie'||boxerArmored(def)?'boxing':(att.c.fx==='gun'?'gun':
+      att.c.id==='lie'||boxerArmored(def)?'boxing':(att.c.fx==='silk'?'silk':(att.c.fx==='gun'?'gun':
       (att.c.fx==='ice'?'ice':(att.c.fx==='bolt'?'bolt':(att.c.fx==='rock'?'rock':
-      (att.c.fx==='fire'?'fire':(att.c.fx==='venom'?'venom':'')))))));
+      (att.c.fx==='fire'?'fire':(att.c.fx==='venom'?'venom':''))))))));
     /* 护盾刚被打空的这一下也按霸体结算；击退照走，受击与眩晕不走。 */
     def.vx=att.facing*(m.kb||0)*(m.idx!==undefined?(PUSH_SCALE[att.c.id]||1):1);
     def.sx=1.10;def.sy=.92;
@@ -4996,6 +5689,7 @@ function applyHit(att,def,m,hx,hy){
     def.boxerChain=0;def.boxerChainWindow=0;
     if(interruptedBoxerI)def.cd.i=Math.max(def.cd.i,def.c.skills.i.cd);
   }
+  if(def.ouO){def.ouO=null;def.stagePending.o=true;armStageCooldown(def,'o');}
   def.state='hitstun';def.stateT=0;def.slide=0;def.cast=null;def.stunT=0;
   def.bufKey=null;def.bufT=0;def.jumpBuf=0;def.swapBuf=0;  /* 打断施法、丢弃残留输入，避免恢复后冒出旧指令 */
   /* 受击即转向来袭方向：人挨打时本能是转过去，而不是背对着被追打。
@@ -5035,6 +5729,17 @@ function applyHit(att,def,m,hx,hy){
 }
 function KO(def,att){
   if(def.state==='ko')return;
+  /* 傀儡只是可被击毁的临时战斗实体：击毁它不等于赢下整个回合。 */
+  if(def.isPuppet){
+    def.hp=0;def.state='ko';def.stateT=0;def.cast=null;def.move=null;
+    puppetFinish(def.puppetOwner,true);return;
+  }
+  if(def.puppet&&def.puppet.active)puppetFinish(def,true,true);
+  releaseOuDrag(def,true);def.puppetThrow=null;def.ouO=null;
+  for(var pt=puppetThrows.length-1;pt>=0;pt--){
+    if(puppetThrows[pt].owner===def)puppetThrows.splice(pt,1);
+    else if(puppetThrows[pt].target===def)puppetThrows[pt].target=null;
+  }
   def.state='ko';def.stateT=0;def.hp=0;def.vy=-380;def.ground=false;def.vx=att.facing*260;
   def.chainT=0;def.comboIdx=0;def.move=null;def.cast=null;def.slide=0;
   def.bufKey=null;def.bufT=0;def.hurtT=0;def.liftT=0;def.liftBy=null;def.pullT=0;def.flyT=0;
@@ -5160,6 +5865,7 @@ function doMoveHit(f,m,hi,n){
      夹完就成了「特效飘在链子中间」。 */
   var hx=linked?o.x:clamp(o.x,f.x-200,f.x+200),hy=o.y-95;
   var hit=applyHit(f,o,hm,hx,hy);
+  if(hit&&ouUsesThreadNormal(f))ouNormalHitFx(f,o,hx,hy,hm);
   if(hit&&f.c.id==='lie'){
     punchFx(hx,hy,f.facing,hm.idx===3?108:52+hm.idx*13,f.c.color,f.c.color2,hm.idx===3?.30:.18);
     boxerHookFx(hx,hy,f.facing,hm.idx+1,0,boxerArenaActive(f,o));
@@ -5246,6 +5952,12 @@ function updateAttack(f,dt){
         P({x:tip.x+rnd(-10,10),y:tip.y+rnd(-10,10),
           vx:rnd(-30,30),vy:-rnd(40,90),g:-20,drag:1.3,
           life:rnd(.4,.8),size:rnd(3,6),color:hc.color2,type:'spark'});
+    }else if(hc.fx==='silk'){
+      silkLineFx(tip.x-f.facing*rnd(34,68),tip.y+rnd(-20,20),tip.x+f.facing*rnd(16,44),
+        tip.y+rnd(-14,14),Math.random()<.5?hc.color:hc.color2,'#ffffff',.12);
+      for(var sj=0;sj<2;sj++)P({x:tip.x,y:tip.y+rnd(-12,12),vx:f.facing*rnd(160,440),
+        vy:rnd(-100,100),g:0,drag:2.4,life:rnd(.08,.18),size:rnd(1.1,2.6),
+        color:sj?hc.color:hc.color2,type:'streak'});
     }else if(hc.fx==='impact'){
       /* 拳套实体残影跟着真正的手点走，不再用剑尖公式猜轨迹。 */
       boxerMotionTrail(f,m.idx+1,0);
@@ -5355,6 +6067,9 @@ function updateAI(f,dt){
     if(f.cd.i<=0&&d>150&&d<720&&r<.19){startSkill(f,'i');return;}
     if(f.cd.u<=0&&d<230&&r<.15){startSkill(f,'u');return;}
   }
+  /* 偶：本体会用三闪主动织网，傀儡则完整沿用所复制角色的技能。 */
+  if(f.c.id==='ou'&&!f.isPuppet&&f.cd.o<=0&&d<480&&r<.22){startSkill(f,'o');return;}
+  if(f.c.id==='ou'&&!f.isPuppet&&f.cd.u<=0&&d<560&&r<.26){startSkill(f,'u');return;}
   /* 烈：近身开台接技能拳，中距离蓄力轰拳；电脑同样逐拳按 I、按住 U。 */
   if(f.c.id==='lie'){
     if(f.boxerArena&&f.boxerArena.t<4.8&&r<.14){startSkill(f,'o');return;}
@@ -5476,7 +6191,20 @@ function consumeBuffer(f,dt){
   return true;
 }
 function updateFighter(f,dt){
+  var prevFx=FX_OWNER;FX_OWNER=f;
+  try{updateFighterBody(f,dt);}finally{FX_OWNER=prevFx;}
+}
+function updateFighterBody(f,dt){
+  /* 同一套输入只交给当前操控对象；休眠本体不读键、不结算持续伤害。 */
+  if(f.c.id==='ou'&&!f.isPuppet&&f.puppet&&f.puppet.active){
+    updatePuppetMaster(f,dt);
+    if(f.puppet&&f.puppet.active){updateFighter(f.puppet.entity,dt);return;}
+  }
+  if(f.isPuppet&&f.puppetLaunch){updatePuppetLaunch(f,dt);return;}
+  if(f.ouDrag){updateOuDrag(f,dt);return;}
   readInputBuffer(f,dt);
+  /* 三闪是独立于 cast 的三段状态：段间恢复移动与普攻，计时和线上连裁照常推进。 */
+  if(f.c.id==='ou'&&f.ouO)updateOuO(f,dt);
   f.stateT+=dt;
   if(f.flash>0)f.flash=Math.max(0,f.flash-dt*5);
   if(f.sx!==1)f.sx=lerp(f.sx,1,clamp(dt*9,0,1));
@@ -5529,7 +6257,7 @@ function updateFighter(f,dt){
         color:Math.random()<.42?'#fff2d0':'#ff6a22',type:'flame'});
     if(f.burnMTick<=0){
       f.burnMTick+=.5;
-      var bDmg=12;
+      var bDmg=12*(f.burnMScale||1);
       f.hp=Math.max(0,f.hp-bDmg);f.flash=Math.max(f.flash,.45);
       burnTickFx(f.x,f.y-70);
       addText(f.x+rnd(-12,12),f.y-156,String(bDmg),'#ff8a3d',19);
@@ -5590,7 +6318,7 @@ function updateFighter(f,dt){
          满 10 层 = 每 0.5 秒 1% 最大生命（≈2%/秒），
          每层线性占 0.1%。线性是有意的 —— 玩家要能心算出
          「再叠两层能多掉多少」，而不是靠猜。 */
-      var rd=Math.max(1,Math.round(f.maxHp*.01*Math.min(10,f.rot)/10));
+      var rd=Math.max(1,Math.round(f.maxHp*.01*Math.min(10,f.rot)/10))*(f.rotScale||1);
       f.hp=Math.max(0,f.hp-absorbShield(f,rd));
       f.noHitFlash=true;f.flash=0;
       addText(f.x+rnd(-12,12),f.y-158,String(rd),'#9dff3e',20);
@@ -5616,7 +6344,7 @@ function updateFighter(f,dt){
   }
   if(f.markT>0){f.markT-=dt;if(f.markT<=0){
     /* 霜印延时霜爆 */
-    f.hp=Math.max(0,f.hp-5);f.flash=1;
+    f.hp=Math.max(0,f.hp-5*(f.markScale||1));f.flash=1;
     if(f.state==='idle'&&!hasSuperArmor(f)){f.state='hitstun';f.hurtT=.35;}
     iceBurstFx(f.x,f.y-95,'#4fd8ff','#e6fbff');
     sfx('hit');
@@ -6035,12 +6763,12 @@ function bubbleFx(x,y,n,c,c2,spread,rise){
   }
 }
 function venomFx(x,y,r,c,c2,life){
-  effects.push({kind:'venom',x:x,y:y,r:r||70,color:c,color2:c2||'#e8ffb8',
+  fxPush(effects,{kind:'venom',x:x,y:y,r:r||70,color:c,color2:c2||'#e8ffb8',
     life:life||.7,max:life||.7,seed:Math.random()*99});
 }
 /* O 专用：保留旧版引爆的毒雾与圆弧，不影响新版常态毒沼和吸血链。 */
 function venomBurstFx(x,y,r,c,c2,life){
-  effects.push({kind:'venomBurst',x:x,y:y,r:r||70,color:c,color2:c2||'#e8ffb8',
+  fxPush(effects,{kind:'venomBurst',x:x,y:y,r:r||70,color:c,color2:c2||'#e8ffb8',
     life:life||.7,max:life||.7,seed:Math.random()*99});
 }
 /* 光柱：一根笔直上升的柱 + 柱脚光斑 */
@@ -6049,22 +6777,22 @@ function venomBurstFx(x,y,r,c,c2,life){
 
 
 /* ============================ 冰晶特效 / 远程投射物 ============================ */
-function crystalFx(x,y,r,c,life){effects.push({kind:'crystal',x:x,y:y,r:r||18,color:c,
+function crystalFx(x,y,r,c,life){fxPush(effects,{kind:'crystal',x:x,y:y,r:r||18,color:c,
   life:life||.45,max:life||.45,seed:Math.random()*99,dir:Math.random()<.5?-1:1});}
 /* ------------------------------------------------------------------
    凛专属「冰系语汇」：硬边棱面 / 破地冰柱 / 霜原刻纹 / 碎棱雨 / 镜面分割
    岳的体系全部是软边圆环（ring·nova·rays·vortex·crack），两者不共用
    ------------------------------------------------------------------ */
 function facetFx(x,y,r,rot,c,c2,life){
-  effects.push({kind:'facet',x:x,y:y,r:r||46,rot:rot||0,color:c,color2:c2||'#e6fbff',
+  fxPush(effects,{kind:'facet',x:x,y:y,r:r||46,rot:rot||0,color:c,color2:c2||'#e6fbff',
     life:life||.5,max:life||.5,seed:Math.random()*99});
 }
 function pillarFx(x,gy,w,h,c,c2,life){
-  effects.push({kind:'pillar',x:clamp(x,46,W-46),gy:gy||GROUND,w:w||52,h:h||220,
+  fxPush(effects,{kind:'pillar',x:clamp(x,46,W-46),gy:gy||GROUND,w:w||52,h:h||220,
     color:c,color2:c2||'#e6fbff',life:life||.42,max:life||.42,seed:Math.random()*99});
 }
 function latticeFx(x,gy,rad,c,c2,life){
-  effects.push({kind:'lattice',x:x,gy:gy||GROUND,rad:rad||170,color:c,color2:c2||'#e6fbff',
+  fxPush(effects,{kind:'lattice',x:x,gy:gy||GROUND,rad:rad||170,color:c,color2:c2||'#e6fbff',
     life:life||.6,max:life||.6});
 }
 /* 冰封壳：三圈棱箍 + 两根竖棱 + 斜切顶盖，把「被冻在一块冰里」画成实体。
@@ -6073,7 +6801,7 @@ function latticeFx(x,gy,rad,c,c2,life){
 function iceShellFx(x,yc,h,w,c,c2,life,hold,owner){
   /* hold=true：这层壳不是「闪一下」的特效，而是「冰封状态本身」的可视化，
      所以它必须整段时间都在，只在解冻的最后 12% 才淡出。 */
-  effects.push({kind:'iceshell',x:x,y:yc,hh:h||104,ww:w||56,
+  fxPush(effects,{kind:'iceshell',x:x,y:yc,hh:h||104,ww:w||56,
     color:c||'#bff3ff',color2:c2||'#ffffff',life:life||1.35,max:life||1.35,
     hold:!!hold,owner:owner||null});
 }
@@ -6086,13 +6814,13 @@ function shardRainFx(cx,cy,spread,n,c1,c2,life){
 }
 /* 镜面分割：中线亮起 + 两侧镜面板边向外推开 */
 function mirrorSplitFx(x,y,c,c2,life){
-  effects.push({kind:'mirror',x:x,y:y,color:c,color2:c2,life:life||.7,max:life||.7});
+  fxPush(effects,{kind:'mirror',x:x,y:y,color:c,color2:c2,life:life||.7,max:life||.7});
 }
 /* 霜裂：横贯的锯齿冰缝（换位时那条连线就长这样） */
 function riftFx(x1,y,x2,c,c2,life){
   /* x/y 是 drawEffects 最后那道闸的必填项（isFinite(e.x) 否则整条跳过）：
      以前这里只给了 x1/x2，冰裂其实一次都没被画出来过。 */
-  effects.push({kind:'rift',x:(x1+x2)/2,y:y,x1:x1,x2:x2,color:c,color2:c2||'#ffffff',
+  fxPush(effects,{kind:'rift',x:(x1+x2)/2,y:y,x1:x1,x2:x2,color:c,color2:c2||'#ffffff',
     life:life||.44,max:life||.44,seed:Math.random()*99});
 }
 /* 镜面换位的「轨迹带」：从起点一路推到终点的一条蓝色光条。
@@ -6100,17 +6828,17 @@ function riftFx(x1,y,x2,c,c2,life){
    玩家读不出「他是从这儿过去的」。光条的头在 0.12 秒内推到终点，
    尾巴留在起点淡出，纵向刻线越靠头越密，读成速度。 */
 function mirrorTrailFx(x1,y,x2,c,c2,life){
-  effects.push({kind:'mtrail',x:(x1+x2)/2,y:y,x1:x1,x2:x2,
+  fxPush(effects,{kind:'mtrail',x:(x1+x2)/2,y:y,x1:x1,x2:x2,
     color:c||'#4fd8ff',color2:c2||'#e6fbff',
     life:life||.5,max:life||.5});
 }
-function frostScreenFx(life){screenFx.push({kind:'frost',life:life||.55,max:life||.55});}
+function frostScreenFx(life){fxPush(screenFx,{kind:'frost',life:life||.55,max:life||.55});}
 /* 天裂：屏幕上方撕开一道横向冷色裂缝，冰棱从缝里掉下来。
    「天坠」的因果必须挂在「天上」这一侧 —— 以前起手是给人物套一个六棱框，
    玩家看到的是「他给自己开了个罩子」，不是「天上要砸东西下来」。 */
 function skyRiftFx(c,c2,life){
   /* y 取 132：再往上会被顶部血条和 ROUND 字压住，玩家根本看不见 */
-  effects.push({kind:'skyrift',x:W/2,y:132,color:c||'#4fd8ff',color2:c2||'#ffffff',
+  fxPush(effects,{kind:'skyrift',x:W/2,y:132,color:c||'#4fd8ff',color2:c2||'#ffffff',
     life:life||.78,max:life||.78,seed:Math.random()*99});
 }
 /* 命中爆裂：棱面炸开 + 冰晶壳 + 晶簇 + 碎冰飞散（不用圆环/星爆） */
@@ -6141,7 +6869,7 @@ function iceBurstFx(x,y,c1,c2){
 /* ============================ 凛 · 霜棱天坠（从天落下的冰棱） ============================ */
 /* 从天而降的实体冰棱：会命中、会被防御住，不是天气 */
 function rainProj(f,x,y,cfg){
-  projs.push({owner:f.side,ghost:false,x:x,y:y,
+  projs.push({owner:f.side,src:f,ghost:false,x:x,y:y,
     vx:cfg.vx||0,vy:cfg.vy||820,grav:cfg.grav||140,
     r:cfg.r||17,life:cfg.life||3.2,kind:'rain',
     color:cfg.color||f.c.color,color2:cfg.color2||f.c.color2,
@@ -6208,7 +6936,7 @@ function spawnProj(f,cfg,at){
      锁定之后：发射时人在 B 点，子弹就奔 B 去；他跑去了 C，就打空了。 */
   var _op=other(f);
   var _tgx=_op?_op.x:(bx+fc*520), _tgy=_op?(_op.y-95):by;
-  projs.push({owner:f.side,ghost:!!(at&&at.ghost),
+  projs.push({owner:f.side,src:f,ghost:!!(at&&at.ghost),
     x:bx+fc*(cfg.ox||58),y:by+(cfg.oy||-100),
     vx:fc*(cfg.vx||620),vy:cfg.vy||0,grav:cfg.grav||0,
     r:cfg.r||16,life:cfg.life||1.15,kind:cfg.kind||'shard',
@@ -6239,13 +6967,14 @@ function projHitTest(p,o){
   return p.x+p.r>hr.x&&p.x-p.r<hr.x+hr.w&&p.y+p.r>hr.y&&p.y-p.r<hr.y+hr.h;
 }
 function updateProjs(dt){
+  var prevFx=FX_OWNER;
   for(var i=projs.length-1;i>=0;i--){
-    var p=projs[i];
+    var p=projs[i];FX_OWNER=p.src||combatAvatar(fighters[p.owner]);
     if(p.delay>0){p.delay-=dt;continue;}   /* 天坠冰棱：延迟出场，形成连续落点 */
     p.life-=dt;p.spin+=dt*(p.kind==='spear'?9:16);
     if(p.kind==='venomFlask'){
       /* 毒瓶独立走抛物线：不能落进普通弹体的冰晶、命中或消失分支。 */
-      var va=fighters[p.owner],vo=fighters[1-p.owner];
+      var va=p.src||combatAvatar(fighters[p.owner]),vo=combatAvatar(fighters[1-p.owner]);
       p.trail.push({x:p.x,y:p.y});if(p.trail.length>7)p.trail.shift();
       p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=p.grav*dt;
       if(!isFinite(p.x)||!isFinite(p.y)){projs.splice(i,1);continue;}
@@ -6289,7 +7018,7 @@ function updateProjs(dt){
          不这么做的话，它会停在原地一直挂到 life 耗尽（最多多留 0.9 秒）。 */
       if(p.gT>=1){p.life=0;p.arrived=1;}
     }else if(p.homing){
-      var tg=fighters[1-p.owner];
+      var tg=combatAvatar(fighters[1-p.owner]);
       if(tg&&tg.state!=='ko'&&tg.state!=='downed'){
         var tyy=tg.y-95,txx=tg.x;
         /* ===== 偏移瞄准（不是转向率）=====
@@ -6362,7 +7091,7 @@ function updateProjs(dt){
     }else if(Math.random()<.78)P({x:p.x+rnd(-7,7),y:p.y+rnd(-7,7),
       vx:-p.vx*.1+rnd(-26,26),vy:rnd(-46,14),g:0,drag:2.4,
       life:rnd(.16,.36),size:rnd(2,6),color:Math.random()<.5?p.color2:p.color,type:'ice'});
-    var att=fighters[p.owner],o=fighters[1-p.owner];
+    var att=p.src||combatAvatar(fighters[p.owner]),o=combatAvatar(fighters[1-p.owner]);
     /* 炮台也要吃子弹：以前投射物只和「人」判定，所以步枪弹、冰棱、
        火球都能从炮台里穿过去。这里先扫一遍对手的炮台，
        命中就结算并消耗这颗弹（不能同一发同时打人和炮台）。 */
@@ -6408,7 +7137,7 @@ function updateProjs(dt){
           gunBurstFx(hx,hy,p.color,p.color2,p.kind==='missile');
         }else iceBurstFx(hx,hy,p.color,p.color2);
         if(p.mark){
-          o.markT=1.0;
+          o.markT=1.0;o.markScale=attackScale(att);o.markSrc=att;
           ringFx(o.x,o.y-95,'#bff3ff',280,.28,4);
         }
         p.hit=1;
@@ -6442,11 +7171,14 @@ function updateProjs(dt){
        每帧还往外喷 NaN 粒子。直接判死，比让它赖在数组里安全。 */
     else if(!isFinite(p.x)||!isFinite(p.y))projs.splice(i,1);
   }
+  FX_OWNER=prevFx;
 }
-function drawProjs(){
+function drawProjs(filter){
   g.save();g.globalCompositeOperation='lighter';
   for(var i=0;i<projs.length;i++){
-    var p=projs[i],ang=Math.atan2(p.vy,p.vx);
+    var p=projs[i],pm=!!(p.src&&p.src.isPuppet);
+    if(filter==='normal'&&pm||filter==='mirror'&&!pm)continue;
+    var ang=Math.atan2(p.vy,p.vx);
     /* 同上：弹体坐标/半径一旦非有限就整颗跳过，别让它把那颗球画成 NaN 渐变 */
     if(!isFinite(p.x)||!isFinite(p.y)||!isFinite(p.r))continue;
     var isRain=p.kind==='rain';
@@ -6700,7 +7432,7 @@ function spawnBoomerang(f){
   var col=f.c.color,col2=f.c.color2,dir=f.facing;
   var SPD=380;                     /* 雷刃巡航速度：去/回同一速度（px/s） */
   /* speed：去程与回程共用的固定速度（匀速，不加速也不减速） */
-  var b={owner:f.side,x:f.x+dir*50,y:f.y-96,vx:dir*SPD,dir:dir,speed:SPD,
+  var b={owner:f.side,src:f,x:f.x+dir*50,y:f.y-96,vx:dir*SPD,dir:dir,speed:SPD,
     baseY:f.y-96,phase:'out',t:0,life:7.5,r:28,spin:0,hit:false,active:true,
     color:col,color2:col2,trail:[],edge:dir>0?W-112:112};
   boomerangs.push(b);f.anchor=b;
@@ -6714,8 +7446,10 @@ function spawnBoomerang(f){
   toast('★ 回旋·雷刃 · 飞行中再按 O 瞬移追击');
 }
 function updateBoomerangs(dt){
+  var prevFx=FX_OWNER;
   for(var i=boomerangs.length-1;i>=0;i--){
-    var b=boomerangs[i],own=fighters[b.owner],o=fighters[1-b.owner];
+    var b=boomerangs[i],own=b.src||combatAvatar(fighters[b.owner]),o=combatAvatar(fighters[1-b.owner]);
+    FX_OWNER=own;
     b.t+=dt;b.life-=dt;b.spin+=dt*26;
     if(b.tick>0)b.tick-=dt;   /* 接触伤害的节拍 */
     b.trail.push({x:b.x,y:b.y});if(b.trail.length>14)b.trail.shift();
@@ -6769,7 +7503,7 @@ function updateBoomerangs(dt){
           name:'回旋·雷刃',color:b.color,color2:b.color2}
         :{dmg:9,kb:150,hitstun:.3,hitstop:.06,shake:3.5,idx:1,
           name:'雷刃',color:b.color,color2:b.color2};
-      applyHit(fighters[b.owner],o,mm,b.x,b.y);
+      applyHit(own,o,mm,b.x,b.y);
       burst(b.x,b.y,b.color2,onBack?18:14,onBack?440:380);
       boltFx(b.x,b.y,b.color2,b.color,onBack?.78:.5,.26);
       chainFx(b.x-46,b.y,b.x+46,b.y,b.color2,onBack?.28:.18);
@@ -6785,6 +7519,7 @@ function updateBoomerangs(dt){
       boomerangs.splice(i,1);
     }
   }
+  FX_OWNER=prevFx;
 }
 /* ================= 炎 · 月牙焰气 =================
    一层「弯月」的形状，三层壳：外焰 → 主体 → 白热刃口。
@@ -6810,7 +7545,7 @@ function drawShiPools(){
   if(!shiPools.length)return;
   g.save();g.globalCompositeOperation='source-over';
   for(var i=0;i<shiPools.length;i++){
-    var p=shiPools[i],age=p.age||0,a=Math.min(1,(p.life||1)/.7);
+    var p=shiPools[i],age=p.age||0,a=Math.min(1,(p.life||1)/.7)*(p.src&&p.src.isPuppet?.58:1);
     var spread=.32+.68*(1-Math.pow(1-clamp(age/.30,0,1),3));
     g.save();g.translate(p.x,GROUND-5);g.scale(spread,1);
     /* 不规则暗绿液体有实体边缘，不是地面上的一块发光圆形法阵。 */
@@ -6862,12 +7597,14 @@ function drawShiPools(){
   g.restore();
 }
 
-function drawYanWaves(){
+function drawYanWaves(filter){
   if(!yanWaves.length)return;
   /* 主体是透明的热辉与扭动亮丝，真实火形由不断生成、升腾和散开的柔焰粒子构成。 */
   g.save();g.globalCompositeOperation='lighter';
   for(var wi=0;wi<yanWaves.length;wi++){
-    var w=yanWaves[wi],fast=w.phase==='fast',H=fast?210:184;
+    var w=yanWaves[wi],wm=!!(w.src&&w.src.isPuppet);
+    if(filter==='normal'&&wm||filter==='mirror'&&!wm)continue;
+    var fast=w.phase==='fast',H=fast?210:184;
     var sway=Math.sin(w.age*10),sway2=Math.sin(w.age*13+1.7);
     g.save();g.translate(w.x,GROUND-4);g.scale(w.dir,1);
     var wg=g.createRadialGradient(0,-H*.40,4,0,-H*.40,H*.76);
@@ -6890,11 +7627,12 @@ function drawYanWaves(){
   }
   g.restore();
 }
-function drawBoomerangs(){
+function drawBoomerangs(filter){
   if(!boomerangs.length)return;
   g.save();g.globalCompositeOperation='lighter';
   for(var i=0;i<boomerangs.length;i++){
-    var b=boomerangs[i],j;
+    var b=boomerangs[i],bm=!!(b.src&&b.src.isPuppet),j;
+    if(filter==='normal'&&bm||filter==='mirror'&&!bm)continue;
     /* 轨迹：一串缩小的圆读起来像彗尾，不像电。
        改成渐细的折线缎带 —— 宽色晕 + 白芯，越靠尾越暗越细。 */
     if(b.trail.length>1){
@@ -6959,7 +7697,7 @@ function blinkToBoomerang(f){
   ringFx(ox,f.y-95,col2,158,.28,3);
   chainFx(ox-26,f.y-95,ox+26,f.y-95,col2,.2);
   for(var i=0;i<5;i++)afterimages.push({x:lerp(ox,nx,(i+1)/6),y:GROUND,
-    facing:f.facing,c:f.c,life:.30-i*.045,max:.30});
+    facing:f.facing,c:f.c,life:.30-i*.045,max:.30,mirrorFx:!!f.isPuppet});
   f.x=nx;f.vx=0;f.vy=0;f.ground=true;f.y=GROUND;
   f.facing=o?sign(o.x-f.x)||f.facing:f.facing;f.facingOld=f.facing;
   f.invuln=Math.max(f.invuln,.2);
@@ -7025,7 +7763,7 @@ var game={scene:'title',mode:'ai',time:0,round:1,timer:99,wins:[0,0],
 function readySel(){return game.sel.lock[0]>=0&&(game.mode==='ai'||game.sel.lock[1]>=0);}
 function startSelect(mode){game.mode=mode;game.scene='select';game.intro=-1;game.sel.lock=[-1,-1];
   game.sel.chars=[-1,-1];game.sel.cursor=[0,1];sfx('ui');}
-/* 七张角色卡固定为 4+3。卡片只承担选人，详细招式进入独立介绍页，
+/* 八张角色卡固定为 4+4。卡片只承担选人，详细招式进入独立介绍页，
    因而姓名、立绘、定位和“介绍”入口都有足够空间。 */
 function selCardRect(i,n){
   n=n||CHARS.length;var per=4,gx=12,gy=12,cw=290,chh=202;
@@ -7055,7 +7793,7 @@ function startVS(){game.scene='vs';game.vsT=0;sfx('ready');}
 function initBattle(){
   fighters=[new Fighter(0,game.sel.chars?game.sel.chars[0]:0),
             new Fighter(1,(game.sel.chars&&game.sel.chars[1]>=0)?game.sel.chars[1]:1)];
-  particles=[];effects=[];texts=[];afterimages=[];screenFx=[];projs=[];boomerangs=[];yanWaves=[];shiPools=[];
+  particles=[];effects=[];texts=[];afterimages=[];screenFx=[];projs=[];boomerangs=[];yanWaves=[];shiPools=[];puppetThrows=[];puppetRecalls=[];
   freezeT=0;shake=0;flash=0;glitchT=0;
   game.scene='battle';game.time=0;game.timer=99;
   game.roundOver=false;game.roundT=0;game.roundWinner=-1;
@@ -7082,7 +7820,7 @@ function battleUpdate(dt){
   /* 狙击后摇兜底：放在所有人物的状态切换都跑完之后再压一次。
      放在 updateFighter 里面没用 —— 后面的 cast/aim 分支会再把它改回 idle。 */
   for(var _sl=0;_sl<2;_sl++){
-    var _sf=fighters[_sl];
+    var _sf=combatAvatar(fighters[_sl]);
     if(!_sf)continue;
     /* 兜底：任何一条扣血路径忘了调 KO，都会在这里被补上。
        以前靠每个技能自己记得调，漏一处就会出现「血条空了站着不死」。 */
@@ -7102,6 +7840,8 @@ function battleUpdate(dt){
       _sf.bufKey=null;_sf.bufT=0;_sf.jumpBuf=0;
     }
   }
+  updatePuppetThrows(dt);
+  updatePuppetRecalls(dt);
   updateProjs(dt);
   updateBoomerangs(dt);
   updateYanWaves(dt);
@@ -7483,6 +8223,44 @@ function drawWeaponRaw(c,hx,hy,ang){
     g.strokeStyle=c.color;g.lineWidth=2;
     g.beginPath();g.arc(27,0,27,-.8,.8);g.stroke();
     g.globalAlpha=1;g.globalCompositeOperation='source-over';g.shadowBlur=0;
+  }else if(c.weapon==='wire'){
+    /* 偶 · 悬丝线轴：双手只持线轴与导线环，不再生成任何刀刃。
+       真正的攻击端是沿紫金丝线飞出的小木偶，由 drawOuNormalAttack 独立绘制。 */
+    g.shadowBlur=0;g.lineCap='round';
+    g.fillStyle='#11111f';g.beginPath();g.arc(0,0,19,0,Math.PI*2);g.fill();
+    g.strokeStyle='#372b4d';g.lineWidth=7;g.beginPath();g.arc(0,0,14,0,Math.PI*2);g.stroke();
+    g.strokeStyle=c.trim;g.lineWidth=2;g.beginPath();g.arc(0,0,17,0,Math.PI*2);g.stroke();
+    g.strokeStyle=c.color;g.lineWidth=1.5;
+    for(var wr=0;wr<7;wr++){g.beginPath();g.arc(0,0,5+wr*1.45,wr*.48,wr*.48+Math.PI*1.62);g.stroke();}
+    g.strokeStyle='#e8d6ff';g.lineWidth=1;
+    for(var ws=0;ws<6;ws++){
+      var wa=ws*Math.PI/3;g.beginPath();g.moveTo(Math.cos(wa)*5,Math.sin(wa)*5);
+      g.lineTo(Math.cos(wa)*13,Math.sin(wa)*13);g.stroke();
+    }
+    g.fillStyle=c.trim;g.beginPath();g.arc(0,0,4.8,0,Math.PI*2);g.fill();
+    g.fillStyle='#fff7df';g.beginPath();g.arc(-1.2,-1.4,1.5,0,Math.PI*2);g.fill();
+    g.strokeStyle='#171322';g.lineWidth=4;g.beginPath();g.moveTo(12,-6);g.quadraticCurveTo(39,-24,75,-11);g.stroke();
+    g.strokeStyle=c.color;g.lineWidth=1.4;g.beginPath();g.moveTo(12,-6);g.quadraticCurveTo(39,-24,75,-11);g.stroke();
+    g.strokeStyle=c.color2;g.lineWidth=.65;g.beginPath();g.moveTo(15,-4);g.quadraticCurveTo(42,-19,75,-9);g.stroke();
+    /* 末端只有导线结与小型分丝环，读作操偶工具而不是剑刃。 */
+    g.strokeStyle=c.trim;g.lineWidth=1.6;
+    for(var wg=0;wg<2;wg++){g.beginPath();g.arc(37+wg*28,-17+wg*7,4-wg*.6,0,Math.PI*2);g.stroke();}
+    g.fillStyle='#fff2c7';g.beginPath();g.arc(76,-10,2.2,0,Math.PI*2);g.fill();
+    g.globalCompositeOperation='lighter';g.globalAlpha=.46;g.strokeStyle=c.color;g.lineWidth=1;
+    g.beginPath();g.moveTo(4,10);g.quadraticCurveTo(37,26,72,8);g.stroke();
+    g.globalAlpha=1;g.globalCompositeOperation='source-over';
+  }else if(c.weapon==='puppet'){
+    /* 傀儡的木拳不是拳击手套：方形指节、铜销和掌心丝芯都可辨认。 */
+    g.shadowBlur=0;g.fillStyle='#241c20';g.fillRect(-15,-11,20,22);
+    g.fillStyle=c.trim;g.fillRect(-11,-12,4,24);
+    g.fillStyle='#4a352d';g.beginPath();g.moveTo(3,-15);g.lineTo(29,-17);
+    g.lineTo(42,-9);g.lineTo(40,13);g.lineTo(12,17);g.lineTo(2,9);g.closePath();g.fill();
+    g.fillStyle='#795944';g.beginPath();g.moveTo(7,-12);g.lineTo(28,-13);
+    g.lineTo(36,-7);g.lineTo(32,7);g.lineTo(10,10);g.closePath();g.fill();
+    g.strokeStyle='#c9a56b';g.lineWidth=1.5;
+    for(var pf=0;pf<3;pf++){g.beginPath();g.moveTo(13+pf*8,-11);g.lineTo(12+pf*8,7);g.stroke();}
+    g.fillStyle=c.color;g.beginPath();g.arc(7,0,3,0,Math.PI*2);g.fill();
+    g.fillStyle='#ffe1a6';g.beginPath();g.arc(7,0,1.2,0,Math.PI*2);g.fill();
   }else if(c.weapon==='rifle'){
     /* 硝的磁轨射手步枪：清晰枪托、机匣、长导轨、弹匣、镜组与制退器。
        所有枪口特效锚到 x=108；不要只改模型而忘记 rifleMuzzle。 */
@@ -7578,9 +8356,9 @@ function poseOf(f){
   var p={bob:0,lean:0,crouch:0,armF:.8,armB:2.35,legF:.12,legB:-.12,
     wAng:null,bodyRot:0};
   var st=f.state,t=game.time;
-  /* U 起手与未攻击的反击窗口复用 idle；一旦普攻启动，必须让挥匕骨架接管。
+  /* 零前摇 U 的反击窗口复用日常骨架；一旦普攻启动，必须让挥匕骨架接管。
      否则整个 ctT 窗口都被这一行提前 return，人物会站在原地打出看不见的普攻。 */
-  if(f.c.id==='ye'&&st!=='attack'&&(f.ctT>0||(st==='cast'&&f.cast&&f.cast.key==='u'))){
+  if(f.c.id==='ye'&&st!=='attack'&&f.ctT>0){
     /* 反击只保留日常站姿；跑动时也必须继续使用日常跑步骨架，
        不能只固定手臂却把双腿留在 idle，造成脚下打滑。 */
     if(st==='run'){
@@ -7841,6 +8619,30 @@ function poseOf(f){
   /* 硝的平A不是挥刀 —— 他是端枪、扣扳机、被后座顶一下。
      以前借用 thrust/spin/overhead，看起来像在拿步枪当棍子抡。
      四段只差三件事：枪口抬多高、后座多大、站姿沉多少。 */
+  else if(st==='attack'&&f.move&&f.c.weapon==='wire'&&ouUsesThreadNormal(f)){
+    /* 偶与双偶镜像以手腕抖线、另一手牵引；其他镜像保留复制角色的原动作。 */
+    var om=f.move,oi=om.idx||0,oq=clamp(f.stateT/(om.startup+om.active),0,1);
+    var oe=oq*oq*(3-2*oq),orr=clamp((f.stateT-om.startup-om.active)/om.recovery,0,1);
+    p.legF=.34+oe*.22;p.legB=-.42-oe*.12;p.crouch=54*(Math.cos(p.legF)-1);
+    p.armB=lerp(2.48,1.86,oe);p.wAng=-.12;
+    if(oi===0){
+      p.armF=lerp(.72,-.12,oe);p.lean=lerp(-.12,.22,oe);p.bodyRot=lerp(-.10,.12,oe);
+      p.armB=lerp(2.65,2.08,oe);
+    }else if(oi===1){
+      p.armF=lerp(-1.18,.38,oe);p.lean=lerp(-.26,.25,oe);p.bodyRot=lerp(-.24,.20,oe);
+      p.armB=lerp(1.82,2.62,oe);p.wAng=lerp(-.65,.12,oe);
+    }else if(oi===2){
+      p.armF=-.58+Math.sin(oq*Math.PI*2)*.72;p.armB=2.18-Math.sin(oq*Math.PI*2)*.55;
+      p.lean=Math.sin(oq*Math.PI*2)*.18;p.bodyRot=Math.sin(oq*Math.PI)*.38;
+      p.legF=.52;p.legB=-.54;p.crouch=-9;
+    }else{
+      p.armF=lerp(1.02,-1.46,oe);p.armB=lerp(2.52,1.72,oe);
+      p.lean=lerp(.24,-.24,oe);p.bodyRot=lerp(.14,-.20,oe);p.wAng=lerp(.42,-.52,oe);
+      p.crouch=lerp(-18,2,Math.sin(oq*Math.PI));p.bob=Math.sin(oq*Math.PI)*3;
+    }
+    /* 收线时手腕回弹，不让四段都停在同一个伸直剪影。 */
+    p.armF=lerp(p.armF,.62,orr*.72);p.armB=lerp(p.armB,2.48,orr*.65);
+  }
   else if(st==='attack'&&f.move&&f.c.weapon==='gloves'){
     var lm=f.move,li=lm.idx||0,lq=f.stateT/lm.startup;
     var ld=lq<=1?clamp((lq-.40)/.60,0,1):1-clamp((lq-1)*lm.startup/.18,0,1);
@@ -7975,8 +8777,52 @@ function xiaoDualMuzzles(f){
     point(-12+Math.cos(p.armB)*44,-108+Math.sin(p.armB)*44,p.armB+Math.sin(game.time*27+1.3)*.045)
   ];
 }
+/* 偶本体普攻的视觉攻击端。所有轨迹都由当前动作时间推导，不创建伤害实体，
+   因此四段原有的伤害、范围、连段窗口与镜像普攻完全不变。 */
+function ouHandWorld(f,p){
+  p=p||poseOf(f);
+  var hx=10+Math.cos(p.armF)*48,hy=-106+Math.sin(p.armF)*48;
+  var rot=p.bodyRot!==0?p.bodyRot:p.lean*.55;
+  var rx=hx*Math.cos(rot)-(hy+60)*Math.sin(rot);
+  var ry=hx*Math.sin(rot)+(hy+60)*Math.cos(rot)-60-p.crouch;
+  return{x:f.x+f.facing*rx,y:f.y+ry};
+}
+function ouNormalPuppetPoint(f,time){
+  var m=f.move;if(!m)return ouHandWorld(f);
+  var idx=m.idx||0,t=Math.max(0,time||0),strike=m.startup+m.active;
+  var q=clamp(t/strike,0,1),e=q*q*(3-2*q),r=clamp((t-strike)/m.recovery,0,1);
+  var out=1-Math.pow(1-clamp(t/(m.startup+m.active*.30),0,1),3);
+  var x=f.x+f.facing*34,y=f.y-108,rot=0;
+  if(idx===0){
+    /* 抽丝：短促抽出，命中沿同一条线弹回。 */
+    var ext=t<strike?out:1-r*r*(3-2*r);
+    x=f.x+f.facing*lerp(30,m.reach+22,ext);
+    y=f.y-110-Math.sin(q*Math.PI)*20+r*7;rot=f.facing*(q*3.8-r*1.4);
+  }else if(idx===1){
+    /* 回线：先甩到外侧，再折返刮回，回程方向与抽出方向清楚相反。 */
+    var back=clamp((q-.48)/.52,0,1),bx=back*back*(3-2*back),fwd=clamp(q/.48,0,1);
+    var dx=q<.48?lerp(32,m.reach+28,1-Math.pow(1-fwd,3)):lerp(m.reach+28,38,bx);
+    dx=lerp(dx,30,r*r);
+    x=f.x+f.facing*dx;y=f.y-104-Math.sin(q*Math.PI)*42+Math.sin(back*Math.PI)*18;
+    rot=-f.facing*(q*5.2-r*.8);
+  }else if(idx===2){
+    /* 绞刃：木偶绕身一整圈，丝线把圆周缝成连续绞阵。 */
+    var ang=-.92+q*Math.PI*2.18+r*.38,rad=lerp(48,m.reach+10,1-Math.pow(1-q,3));
+    x=f.x+f.facing*Math.cos(ang)*rad;y=f.y-105+Math.sin(ang)*rad*.64;
+    rot=f.facing*(ang+Math.PI*.5);
+  }else{
+    /* 断帛：先高挑过顶，再加速拽落；末端收丝回手。 */
+    var lift=clamp(t/m.startup,0,1),drop=clamp((t-m.startup)/(m.active*.68),0,1);
+    var de=drop*drop*drop,py=t<m.startup?lerp(-82,-232,1-Math.pow(1-lift,3)):lerp(-232,-40,de);
+    py=lerp(py,-102,r*r);
+    x=f.x+f.facing*lerp(42,m.reach*.88,e);y=f.y+py;rot=f.facing*(-.45+de*2.5-r*.7);
+  }
+  return{x:x,y:y,rot:rot};
+}
 function weaponTip(f){
   if(f.c&&f.c.weapon==='rifle')return rifleMuzzle(f);
+  if(f.c&&f.c.weapon==='wire'&&ouUsesThreadNormal(f)&&f.state==='attack'&&f.move)
+    return ouNormalPuppetPoint(f,f.stateT);
   if(!f.c||f.c.weapon!=='spear')return hammerTip(f);
   var p=poseOf(f);  var wa=(p.wAng===null||p.wAng===undefined)?0:p.wAng*.6;
   var ang=p.armF+wa;
@@ -8077,7 +8923,7 @@ function hammerTip(f){
   if(f.c&&f.c.id==='lie')return boxerHandWorld(f,p.boxerActive?p.boxerActive.side:'F',p);
   if(f.c&&f.c.weapon==='rifle')return rifleMuzzle(f);
   /* 按现役武器的实际长度定位尖端，避免特效脱离手或武器。 */
-  var WLEN={daggers:64,saber:96,claws:56,rifle:104,spear:104,hammer:80,gloves:38};
+  var WLEN={daggers:64,saber:96,claws:56,rifle:104,spear:104,hammer:80,gloves:38,wire:30,puppet:34};
   var wl=(f.c&&WLEN[f.c.weapon])||80;
   var ang=(p.wAng===null?p.armF*.85-.25:p.wAng);
   var wx=10+Math.cos(p.armF)*48+Math.cos(ang)*wl;
@@ -8280,7 +9126,323 @@ function drawYeArmor(c,p){
   g.restore();
 }
 function yuePullFx(x,y,x2,y2,col,col2){
-  effects.push({kind:'yuePull',x:x,y:y,x2:x2,y2:y2,color:col,color2:col2,life:.38,max:.38,seed:Math.random()*20});
+  fxPush(effects,{kind:'yuePull',x:x,y:y,x2:x2,y2:y2,color:col,color2:col2,life:.38,max:.38,seed:Math.random()*20});
+}
+/* ============================ 偶 · 木偶绘制 ============================ */
+function drawPuppetPiece(c,index,x,y,rot,scale,alpha){
+  if(!isFinite(x)||!isFinite(y))return;
+  g.save();g.translate(x,y);g.rotate(rot||0);g.scale(scale||1,scale||1);
+  var baseAlpha=g.globalAlpha;if(alpha!==undefined)g.globalAlpha=alpha;g.lineJoin='round';g.lineCap='round';
+  var wood='#6f503e',light='#a47a55',dark='#2b2228',brass=c.trim||'#c9a56b';
+  if(index===0){
+    g.fillStyle=dark;g.beginPath();g.arc(0,0,21,0,Math.PI*2);g.fill();
+    g.fillStyle=wood;g.beginPath();g.arc(0,-1,18,0,Math.PI*2);g.fill();
+    g.fillStyle=light;g.beginPath();g.arc(-4,-6,11,Math.PI,Math.PI*1.82);g.fill();
+    g.strokeStyle=brass;g.lineWidth=1.2;g.beginPath();g.moveTo(-2,-18);g.lineTo(2,-4);g.lineTo(-2,15);g.stroke();
+    g.fillStyle='#171522';g.fillRect(-14,-5,28,8);
+    g.fillStyle=c.color;g.shadowColor=c.color;g.shadowBlur=9;g.fillRect(-10,-2,20,2.5);
+    g.shadowBlur=0;g.fillStyle=brass;for(var h=-1;h<=1;h+=2){g.beginPath();g.arc(h*15,9,2.1,0,Math.PI*2);g.fill();}
+  }else if(index===1){
+    g.strokeStyle=dark;g.lineWidth=15;g.beginPath();g.moveTo(-23,-17);g.lineTo(0,0);g.lineTo(22,13);g.stroke();
+    g.strokeStyle=wood;g.lineWidth=10;g.beginPath();g.moveTo(-23,-17);g.lineTo(0,0);g.lineTo(22,13);g.stroke();
+    g.fillStyle=brass;g.beginPath();g.arc(0,0,6,0,Math.PI*2);g.fill();
+    g.fillStyle=dark;g.beginPath();g.arc(0,0,2.5,0,Math.PI*2);g.fill();
+    g.fillStyle=light;g.fillRect(15,6,22,16);g.strokeStyle=brass;g.lineWidth=1.3;
+    for(var a=0;a<3;a++){g.beginPath();g.moveTo(20+a*6,8);g.lineTo(20+a*6,20);g.stroke();}
+  }else if(index===2){
+    g.fillStyle=dark;g.beginPath();g.moveTo(-25,-30);g.lineTo(25,-30);g.lineTo(20,30);g.lineTo(-20,30);g.closePath();g.fill();
+    g.fillStyle=wood;g.beginPath();g.moveTo(-20,-26);g.lineTo(20,-26);g.lineTo(15,25);g.lineTo(-15,25);g.closePath();g.fill();
+    g.fillStyle=light;g.globalAlpha*=.55;g.beginPath();g.moveTo(-16,-22);g.lineTo(15,-22);g.lineTo(11,-14);g.lineTo(-14,-10);g.closePath();g.fill();g.globalAlpha=alpha===undefined?baseAlpha:alpha;
+    g.strokeStyle=brass;g.lineWidth=2;g.beginPath();g.moveTo(-13,-18);g.lineTo(13,17);g.moveTo(13,-18);g.lineTo(-13,17);g.stroke();
+    g.fillStyle=c.color;g.shadowColor=c.color;g.shadowBlur=12;g.beginPath();g.arc(0,0,5,0,Math.PI*2);g.fill();g.shadowBlur=0;
+    g.fillStyle=brass;for(var b=0;b<4;b++){g.beginPath();g.arc(b%2?17:-17,b<2?-20:20,2.3,0,Math.PI*2);g.fill();}
+  }else if(index===3){
+    g.strokeStyle=dark;g.lineWidth=16;g.beginPath();g.moveTo(-12,-24);g.lineTo(-15,6);g.lineTo(-25,30);g.moveTo(12,-24);g.lineTo(15,6);g.lineTo(25,30);g.stroke();
+    g.strokeStyle=wood;g.lineWidth=10;g.beginPath();g.moveTo(-12,-24);g.lineTo(-15,6);g.lineTo(-25,30);g.moveTo(12,-24);g.lineTo(15,6);g.lineTo(25,30);g.stroke();
+    g.fillStyle=brass;for(var l=0;l<2;l++){g.beginPath();g.arc(l?15:-15,6,5.5,0,Math.PI*2);g.fill();}
+    g.fillStyle=light;g.fillRect(-36,25,23,10);g.fillRect(13,25,23,10);
+  }else{
+    g.globalCompositeOperation='lighter';g.shadowColor=c.color;g.shadowBlur=18;
+    g.strokeStyle=c.color;g.lineWidth=3;g.beginPath();g.arc(0,0,18,0,Math.PI*2);g.stroke();
+    g.strokeStyle=c.color2;g.lineWidth=1.3;for(var q=0;q<5;q++){g.beginPath();g.arc(0,0,5+q*2.2,q*.7,q*.7+4.4);g.stroke();}
+    g.fillStyle='#fff3cf';g.beginPath();g.moveTo(0,-9);g.lineTo(8,0);g.lineTo(0,9);g.lineTo(-8,0);g.closePath();g.fill();
+  }
+  g.restore();
+}
+function drawOuBackPuppet(c){
+  /* 日常真的背在肩后：身体先画傀儡，再画本体躯干形成前后遮挡。 */
+  g.save();g.translate(-29,-96);g.rotate(-.20);g.scale(.52,.52);
+  drawPuppetPiece(c,2,0,0,0,1);drawPuppetPiece(c,0,-3,-53,-.08,1);
+  drawPuppetPiece(c,1,-22,-5,.35,.9);drawPuppetPiece(c,3,4,48,.08,.9);
+  g.strokeStyle=c.color;g.globalAlpha=.62;g.lineWidth=2;
+  g.beginPath();g.moveTo(-18,-58);g.quadraticCurveTo(-43,-28,-34,30);g.stroke();g.restore();
+}
+function drawOuGuideRing(c,x,y,ang){
+  /* 后手是控制张力的导线环，不再复制前线轴形成“双持武器”。 */
+  g.save();g.translate(x,y);g.rotate(ang||0);g.lineCap='round';
+  g.fillStyle='#11111f';g.beginPath();g.arc(0,0,10,0,Math.PI*2);g.fill();
+  g.strokeStyle=c.trim;g.lineWidth=2;g.beginPath();g.arc(0,0,8,0,Math.PI*2);g.stroke();
+  g.strokeStyle=c.color;g.lineWidth=1.2;g.beginPath();g.arc(0,0,5,0,Math.PI*2);g.stroke();
+  g.fillStyle='#fff0c8';g.beginPath();g.arc(0,0,1.7,0,Math.PI*2);g.fill();
+  g.strokeStyle=c.color;g.lineWidth=1;g.beginPath();g.moveTo(6,-5);g.quadraticCurveTo(19,-17,29,-8);g.stroke();
+  g.restore();
+}
+function drawOuMiniPuppet(c,x,y,rot,scale,alpha){
+  var a=alpha===undefined?1:alpha;
+  g.save();g.translate(x,y);g.rotate(rot||0);g.scale(scale||.36,scale||.36);
+  /* 每层显式继承透明度，避免内部部件把双偶镜像重新画回全亮。 */
+  drawPuppetPiece(c,2,0,0,0,1,a);drawPuppetPiece(c,0,0,-52,0,1,a);
+  drawPuppetPiece(c,1,-20,-4,.20,.9,a);drawPuppetPiece(c,3,0,46,0,.9,a);
+  drawPuppetPiece(c,4,0,0,0,.48,a);g.restore();
+}
+function drawOuNormalAttack(f){
+  if(!ouUsesThreadNormal(f)||f.state!=='attack'||!f.move)return;
+  var pt=ouNormalPuppetPoint(f,f.stateT),hand=ouHandWorld(f),idx=f.move.idx||0;
+  var dim=f.isPuppet?.58:1,trails=idx===2?8:5;
+  /* 先画历史轨迹：小木偶残像与丝线同向，尤其是第二段折返与第三段绕身。 */
+  g.save();g.lineCap='round';g.globalCompositeOperation='lighter';
+  for(var j=trails;j>=1;j--){
+    var newer=ouNormalPuppetPoint(f,f.stateT-(j-1)*.022);
+    var older=ouNormalPuppetPoint(f,f.stateT-j*.022),a=(1-j/(trails+1));
+    g.globalAlpha=a*.22*dim;g.strokeStyle=j%2?f.c.color:f.c.color2;g.lineWidth=3+a*7;
+    g.beginPath();g.moveTo(older.x,older.y);g.lineTo(newer.x,newer.y);g.stroke();
+    g.globalAlpha=a*.64*dim;g.strokeStyle='#fff7e5';g.lineWidth=.7+a*.8;
+    g.beginPath();g.moveTo(older.x,older.y);g.lineTo(newer.x,newer.y);g.stroke();
+    if(j%2===0)drawOuMiniPuppet(f.c,older.x,older.y,older.rot,.34,a*.14*dim);
+  }
+  g.restore();
+  /* 三根不同肩位的实体丝线汇到木偶丝芯，线轴始终留在手里。 */
+  for(var th=0;th<3;th++)puppetThread(hand.x,hand.y+(th-1)*5,pt.x,pt.y+(th-1)*3,
+    f.c,(.56+th*.13)*dim,idx*2+th);
+  if(idx===1||idx===3){
+    var prev=ouNormalPuppetPoint(f,f.stateT-.045);
+    g.save();g.globalCompositeOperation='lighter';g.lineCap='round';
+    g.globalAlpha=.68*dim;g.strokeStyle=f.c.color;g.lineWidth=9;
+    g.beginPath();g.moveTo(prev.x,prev.y);g.lineTo(pt.x,pt.y);g.stroke();
+    g.globalAlpha=.94*dim;g.strokeStyle='#fff9ea';g.lineWidth=1.8;
+    g.beginPath();g.moveTo(prev.x,prev.y);g.lineTo(pt.x,pt.y);g.stroke();g.restore();
+  }
+  g.save();g.globalCompositeOperation='lighter';g.fillStyle=f.c.color;
+  g.globalAlpha=.15*dim;g.beginPath();g.arc(pt.x,pt.y,25,0,Math.PI*2);g.fill();
+  g.globalAlpha=.62*dim;g.fillStyle=f.c.color2;g.beginPath();g.arc(pt.x,pt.y,9,0,Math.PI*2);g.fill();g.restore();
+  drawOuMiniPuppet(f.c,pt.x,pt.y,pt.rot,idx===3?.39:.36,dim);
+}
+function drawOuArmor(c,p){
+  g.save();g.strokeStyle=c.trim;g.lineWidth=1.4;g.globalAlpha=.78;
+  g.beginPath();g.moveTo(-18,-110);g.lineTo(17,-69);g.moveTo(18,-110);g.lineTo(-17,-69);g.stroke();
+  g.strokeStyle=c.color;g.globalAlpha=.58;
+  for(var i=0;i<4;i++){g.beginPath();g.moveTo(-13+i*8,-105);g.lineTo(-10+i*7,-76);g.stroke();}
+  g.globalAlpha=1;g.fillStyle='#171522';g.beginPath();g.arc(0,-92,9,0,Math.PI*2);g.fill();
+  g.strokeStyle=c.color2;g.lineWidth=1.5;g.beginPath();g.arc(0,-92,6,0,Math.PI*2);g.stroke();
+  g.fillStyle=c.color;g.shadowColor=c.color;g.shadowBlur=9;g.beginPath();g.arc(0,-92,2.7,0,Math.PI*2);g.fill();
+  if(c.weapon==='puppet'){
+    g.shadowBlur=0;g.fillStyle=c.trim;
+    for(var j=0;j<4;j++){g.beginPath();g.arc(j%2?20:-20,j<2?-108:-67,2.4,0,Math.PI*2);g.fill();}
+  }
+  g.restore();
+}
+function puppetThread(x1,y1,x2,y2,c,alpha,phase){
+  if(!isFinite(x1+y1+x2+y2))return;
+  var dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy)||1,nx=-dy/len,ny=dx/len;
+  var bend=Math.sin(game.time*5+(phase||0))*Math.min(13,len*.035);
+  var cx=(x1+x2)/2+nx*bend,cy=(y1+y2)/2+ny*bend;
+  g.save();g.lineCap='round';g.globalAlpha=(alpha||.5)*.55;g.strokeStyle='#090914';g.lineWidth=3.2;
+  g.beginPath();g.moveTo(x1,y1);g.quadraticCurveTo(cx,cy,x2,y2);g.stroke();
+  g.globalCompositeOperation='lighter';g.globalAlpha=alpha||.5;g.strokeStyle=c.color;g.lineWidth=.9;
+  g.beginPath();g.moveTo(x1,y1);g.quadraticCurveTo(cx,cy,x2,y2);g.stroke();
+  g.fillStyle=c.color2;g.globalAlpha=(alpha||.5)*.8;
+  var q=(game.time*.72+(phase||0)*.13)%1,ix=(1-q)*(1-q)*x1+2*(1-q)*q*cx+q*q*x2,
+    iy=(1-q)*(1-q)*y1+2*(1-q)*q*cy+q*q*y2;
+  g.beginPath();g.arc(ix,iy,1.8,0,Math.PI*2);g.fill();g.restore();
+}
+function drawOuSigilFx(fx){
+  var q=clamp(1-fx.life/fx.max,0,1),e=1-Math.pow(1-q,3);
+  var fade=clamp(fx.life/(fx.max*.46),0,1)*(fx.mirrorFx?.58:1),r=fx.radius*(.56+.44*e);
+  g.save();g.translate(fx.x,fx.y);g.rotate(fx.rot+q*.48);g.globalCompositeOperation='lighter';
+  g.lineJoin='round';g.lineCap='round';g.shadowColor=fx.color;g.shadowBlur=13;
+  /* 八角操偶符印，不是圆环也不是白椭圆；内外两层反向收束。 */
+  g.globalAlpha=fade*.88;g.strokeStyle=fx.color;g.lineWidth=2.2;
+  g.beginPath();
+  for(var i=0;i<16;i++){
+    var a=i*Math.PI/8-Math.PI/2,rr=i%2?r:r*.73;
+    if(i===0)g.moveTo(Math.cos(a)*rr,Math.sin(a)*rr);else g.lineTo(Math.cos(a)*rr,Math.sin(a)*rr);
+  }
+  g.closePath();g.stroke();
+  g.shadowBlur=5;g.strokeStyle=fx.color2;g.lineWidth=1.15;g.globalAlpha=fade*.92;
+  g.save();g.rotate(-q*1.1);g.beginPath();
+  for(var j=0;j<8;j++){
+    var b=j*Math.PI/4-Math.PI/2,br=j%2?r*.56:r*.39;
+    if(j===0)g.moveTo(Math.cos(b)*br,Math.sin(b)*br);else g.lineTo(Math.cos(b)*br,Math.sin(b)*br);
+  }
+  g.closePath();g.stroke();g.restore();
+  /* 四角丝结与朝内缝合的短刻度，让命中点像被魔法丝线瞬间缝住。 */
+  for(var k=0;k<4;k++){
+    var a0=k*Math.PI/2+q*.35,ca=Math.cos(a0),sa=Math.sin(a0);
+    g.globalAlpha=fade*.78;g.strokeStyle=k%2?fx.color:fx.color2;g.lineWidth=1.2;
+    g.beginPath();g.moveTo(ca*r*.72,sa*r*.72);g.lineTo(ca*r*.26,sa*r*.26);g.stroke();
+    g.save();g.translate(ca*r*1.07,sa*r*1.07);g.rotate(a0+q);
+    g.fillStyle=k%2?fx.color2:'#ffffff';g.globalAlpha=fade*.82;
+    g.beginPath();g.moveTo(0,-4);g.lineTo(3,0);g.lineTo(0,4);g.lineTo(-3,0);g.closePath();g.fill();g.restore();
+  }
+  g.shadowBlur=12;g.globalAlpha=fade;g.fillStyle='#ffffff';
+  g.beginPath();g.moveTo(0,-r*.19);g.lineTo(r*.065,-r*.055);g.lineTo(r*.20,0);
+  g.lineTo(r*.065,r*.055);g.lineTo(0,r*.19);g.lineTo(-r*.065,r*.055);
+  g.lineTo(-r*.20,0);g.lineTo(-r*.065,-r*.055);g.closePath();g.fill();
+  g.restore();
+}
+function drawOuDashThread(f,line,dim,hot,index){
+  var pulse=.72+.28*Math.sin(game.time*8+index*1.7),fade=hot?1:.74;
+  g.save();g.lineCap='round';g.globalCompositeOperation='lighter';
+  g.globalAlpha=dim*(hot?.18:.075)*pulse;g.strokeStyle=f.c.color;g.lineWidth=hot?18:10;
+  g.shadowColor=f.c.color;g.shadowBlur=hot?20:9;
+  g.beginPath();g.moveTo(line.x1,line.y1);g.lineTo(line.x2,line.y2);g.stroke();
+  g.shadowBlur=0;g.globalAlpha=dim*.82*fade;g.strokeStyle=hot?'#fff8e7':f.c.color2;
+  g.lineWidth=hot?2.4:1.35;g.beginPath();g.moveTo(line.x1,line.y1);g.lineTo(line.x2,line.y2);g.stroke();
+  g.globalAlpha=dim*.48;g.strokeStyle=f.c.color;g.lineWidth=4.2;
+  g.setLineDash([3,15]);g.lineDashOffset=-game.time*90-index*5;
+  g.beginPath();g.moveTo(line.x1,line.y1);g.lineTo(line.x2,line.y2);g.stroke();g.setLineDash([]);
+  /* 一颗白亮丝芯持续沿轨迹巡行，让待机中的线也有拉力与方向。 */
+  var travel=(game.time*1.8+index*.27)%1,px=lerp(line.x1,line.x2,travel),py=lerp(line.y1,line.y2,travel);
+  g.globalAlpha=dim*(hot?1:.72);g.fillStyle='#ffffff';g.shadowColor=f.c.color2;g.shadowBlur=10;
+  g.beginPath();g.arc(px,py,hot?3.2:2,0,Math.PI*2);g.fill();g.restore();
+}
+function drawOuDash(f){
+  var st=f&&f.ouO;if(!st||!st.points||st.points.length<2)return;
+  var dim=f.isPuppet?.58:1,cut=st.phase==='cut',fade=cut?clamp((1.16-st.cutT)/.18,0,1):1;
+  g.save();
+  if(st.merged){
+    /* 合并后的旧轨迹迅速隐去，只留下选出的最长直线。 */
+    if(st.mergeT>0)for(var old=0;old<st.lines.length;old++)
+      drawOuDashThread(f,st.lines[old],dim*(st.mergeT/.24)*.24,false,old);
+    drawOuDashThread(f,st.merged,dim*fade,cut||st.mergeT>0,3);
+  }else for(var i=0;i<st.lines.length;i++)drawOuDashThread(f,st.lines[i],dim*fade,false,i);
+  var nodes=st.merged?[{x:st.merged.x1,y:st.merged.y1},{x:st.merged.x2,y:st.merged.y2}]:st.points;
+  g.save();g.globalCompositeOperation='lighter';
+  for(var p=0;p<nodes.length;p++){
+    var pt=nodes[p],pr=cut?5.5:3.8;
+    g.save();g.translate(pt.x,pt.y);g.rotate(Math.PI/4+game.time*.35);
+    g.globalAlpha=dim*fade*(cut?.92:.58);g.strokeStyle=p%2?f.c.color2:'#ffffff';g.lineWidth=1.3;
+    g.strokeRect(-pr,-pr,pr*2,pr*2);g.restore();
+  }
+  g.restore();
+  if(cut&&st.merged){
+    var line=st.merged,dx=line.x2-line.x1,dy=line.y2-line.y1,len=Math.hypot(dx,dy)||1;
+    var ux=dx/len,uy=dy/len,nx=-uy,ny=ux;
+    g.save();g.globalCompositeOperation='lighter';g.lineCap='round';
+    /* 十二道丝刃沿整条长线反复掠过，每道都有独立头尾，不是整条线只闪一次。 */
+    for(var c=0;c<12;c++){
+      var travel=(st.cutT*2.15+c/12)%1,px=lerp(line.x1,line.x2,travel),py=lerp(line.y1,line.y2,travel);
+      var pulse=.5+.5*Math.sin((travel*12+c)*Math.PI),half=28+(c%3)*12;
+      g.globalAlpha=dim*fade*(.16+pulse*.22);g.strokeStyle=f.c.color;g.lineWidth=7;
+      g.beginPath();g.moveTo(px-ux*half,py-uy*half);g.lineTo(px+ux*half,py+uy*half);g.stroke();
+      g.globalAlpha=dim*fade*(.48+pulse*.38);g.strokeStyle=c%3?'#fff9e9':f.c.color2;g.lineWidth=c%4===0?2.2:1.1;
+      g.beginPath();g.moveTo(px-ux*half*.75,py-uy*half*.75);g.lineTo(px+ux*half,py+uy*half);g.stroke();
+      var wing=12+(c%4)*5;
+      g.globalAlpha=dim*fade*.46;g.beginPath();
+      g.moveTo(px-nx*wing-ux*9,py-ny*wing-uy*9);g.lineTo(px+ux*12,py+uy*12);
+      g.lineTo(px+nx*wing-ux*9,py+ny*wing-uy*9);g.stroke();
+    }
+    g.restore();
+  }
+  g.restore();
+}
+function drawPuppetSystems(){
+  g.save();
+  for(var on=0;on<fighters.length;on++){
+    var avatar=combatAvatar(fighters[on]);drawOuNormalAttack(avatar);drawOuDash(avatar);
+  }
+  for(var e=0;e<effects.length;e++){
+    var fx=effects[e];
+    if(fx.kind==='ouSigil'){drawOuSigilFx(fx);continue;}
+    if(fx.kind!=='silk')continue;
+    var fa=clamp(fx.life/fx.max,0,1)*(fx.mirrorFx?.58:1);
+    for(var z=0;z<2;z++)puppetThread(fx.x1,fx.y1+z*3,fx.x2,fx.y2-z*3,
+      {color:z?fx.color2:fx.color,color2:'#ffffff'},fa*(z?.48:.72),(fx.seed||0)+z);
+  }
+  for(var i=0;i<puppetThrows.length;i++){
+    var th=puppetThrows[i],f=th.owner;if(!f)continue;
+    var latched=th.phase==='latch'||th.phase==='yank';
+    /* 飞行残像保留木偶轮廓；贴附后残像清空，避免看起来仍沿旧轨迹前进。 */
+    if(!latched&&th.trail)for(var tr0=0;tr0<th.trail.length;tr0++){
+      var tp=th.trail[tr0],ta=(tr0+1)/th.trail.length*.18;
+      g.save();g.globalAlpha=ta;g.translate(tp.x,tp.y);g.rotate(tp.rot);g.scale(.70,.70);
+      drawPuppetPiece(f.c,2,0,0,0,1);drawPuppetPiece(f.c,0,0,-52,0,1);g.restore();
+    }
+    if(latched&&th.target){
+      var to=th.target;
+      /* 三束线从不同肩位钉住躯干，交叉缠丝随目标一起移动，贴附与拖拽都能看清。 */
+      for(var bind=0;bind<4;bind++)puppetThread(f.x,f.y-144+bind*22,
+        to.x+(bind%2?24:-24),to.y-142+bind*19,f.c,.70+bind*.05,i+bind);
+      g.save();g.translate(to.x,to.y-100);g.globalCompositeOperation='lighter';
+      g.strokeStyle=f.c.color2;g.lineWidth=1.5;g.shadowColor=f.c.color;g.shadowBlur=8;
+      for(var coil=0;coil<3;coil++){
+        g.globalAlpha=.34+coil*.12;g.beginPath();
+        g.moveTo(-34,-46+coil*34);g.bezierCurveTo(-10,-66+coil*34,12,-24+coil*26,34,-42+coil*34);
+        g.moveTo(34,-42+coil*34);g.bezierCurveTo(10,-20+coil*28,-12,-64+coil*36,-34,-46+coil*34);g.stroke();
+      }
+      g.restore();
+    }else puppetThread(f.x,f.y-102,th.x,th.y,f.c,.82,i);
+    g.save();g.translate(th.x,th.y);g.rotate(th.spin);g.scale(.70,.70);
+    drawPuppetPiece(f.c,2,0,0,0,1);drawPuppetPiece(f.c,0,0,-52,0,1);
+    drawPuppetPiece(f.c,1,-20,-4,.2,.9);drawPuppetPiece(f.c,3,0,46,0,.9);g.restore();
+  }
+  for(var ri=0;ri<puppetRecalls.length;ri++){
+    var rc=puppetRecalls[ri],rf=rc.owner;if(!rf)continue;
+    var snapping=rc.t<rc.snapDur,snapQ=clamp(rc.t/rc.snapDur,0,1);
+    g.save();g.globalCompositeOperation='lighter';g.lineCap='round';
+    /* 绷线阶段所有丝线立即拉直；回抽后亮线贴住真实的横线或斜线伤害路径。 */
+    for(var taut=0;taut<4;taut++){
+      var ty=(taut-1.5)*5;
+      g.globalAlpha=(snapping?.36+snapQ*.42:.25);g.strokeStyle=taut%2?rf.c.color:rf.c.color2;
+      g.lineWidth=snapping?1.2+taut*.25:1;
+      g.beginPath();g.moveTo(rf.x,rf.y-102+ty);g.lineTo(rc.x,rc.y+ty*.35);g.stroke();
+    }
+    if(rc.slashT>0){
+      var slashA=clamp(rc.slashT/.24,0,1),sx1=rc.slashX1,sy1=rc.slashY1,sx2=rc.slashX2,sy2=rc.slashY2;
+      var sdx=sx2-sx1,sdy=sy2-sy1,slen=Math.hypot(sdx,sdy)||1,ux=sdx/slen,uy=sdy/slen,nx=-uy,ny=ux;
+      var lx1=sx1-ux*34,ly1=sy1-uy*34,lx2=sx2+ux*34,ly2=sy2+uy*34;
+      g.globalAlpha=slashA*.18;g.strokeStyle=rf.c.color;g.lineWidth=22;g.shadowColor=rf.c.color;g.shadowBlur=18;
+      g.beginPath();g.moveTo(lx1,ly1);g.lineTo(lx2,ly2);g.stroke();
+      g.shadowBlur=0;
+      for(var cut=0;cut<5;cut++){
+        var off=(cut-2)*11,cutDir=cut%2?1:-1;
+        g.globalAlpha=slashA*(cut===2?.92:.48);g.strokeStyle=cut===2?'#ffffff':(cut%2?rf.c.color2:rf.c.color);
+        g.lineWidth=cut===2?2.6:1.2;g.beginPath();
+        g.moveTo(lx1+nx*off+ux*(cut%2?0:22),ly1+ny*off+uy*(cut%2?0:22));
+        g.lineTo(lx2+nx*(off+cutDir*3)-ux*(cut%2?26:0),ly2+ny*(off+cutDir*3)-uy*(cut%2?26:0));g.stroke();
+      }
+      /* 白亮丝芯沿同一方向掠过，空中回收时整条光效与伤害一起倾斜。 */
+      var headQ=1-slashA,tailQ=clamp(headQ-150/slen,-.2,1),headX=lerp(lx1,lx2,headQ),headY=lerp(ly1,ly2,headQ);
+      var tailX=lerp(lx1,lx2,tailQ),tailY=lerp(ly1,ly2,tailQ);
+      g.globalAlpha=slashA*.9;g.strokeStyle='#ffffff';g.lineWidth=4;
+      g.beginPath();g.moveTo(tailX,tailY);g.lineTo(headX,headY);g.stroke();
+    }
+    if(rc.trail.length>1){
+      for(var rt=1;rt<rc.trail.length;rt++){
+        var trailQ=rt/rc.trail.length;
+        g.globalAlpha=trailQ*.68;g.strokeStyle=rt%3?rf.c.color:rf.c.color2;
+        g.lineWidth=1+trailQ*6;g.beginPath();
+        g.moveTo(rc.trail[rt-1].x,rc.trail[rt-1].y);g.lineTo(rc.trail[rt].x,rc.trail[rt].y);g.stroke();
+        g.globalAlpha=trailQ*.72;g.strokeStyle='#ffffff';g.lineWidth=Math.max(1,trailQ*1.8);g.stroke();
+      }
+    }
+    g.restore();
+    g.save();g.translate(rc.x,rc.y);g.rotate(Math.atan2(rc.ey-rc.sy,rc.ex-rc.sx));
+    var coreKick=snapping?1+Math.sin(snapQ*Math.PI)*.7:1;
+    g.scale(coreKick,1/coreKick);g.globalCompositeOperation='lighter';
+    g.fillStyle=rf.c.color;g.globalAlpha=.34;g.shadowColor=rf.c.color;g.shadowBlur=24;
+    g.beginPath();g.moveTo(28,0);g.lineTo(0,-14);g.lineTo(-42,0);g.lineTo(0,14);g.closePath();g.fill();
+    g.globalAlpha=1;g.fillStyle='#ffffff';g.shadowBlur=16;
+    g.beginPath();g.moveTo(21,0);g.lineTo(0,-7);g.lineTo(-28,0);g.lineTo(0,7);g.closePath();g.fill();
+    g.strokeStyle=rf.c.color2;g.lineWidth=2;g.beginPath();g.moveTo(-38,-11);g.lineTo(13,0);g.lineTo(-38,11);g.stroke();g.restore();
+  }
+  for(var s=0;s<fighters.length;s++){
+    var m=fighters[s];if(!m||m.c.id!=='ou'||!m.puppet||!m.puppet.active)continue;
+    var p=m.puppet.entity;if(!p)continue;
+    for(var j=0;j<3;j++)puppetThread(m.x,m.y-112+j*9,p.x-12+j*12,p.y-126+j*24,m.c,.34+j*.10,j+s*3);
+
+  }
+  g.restore();
 }
 function renderFighter(f,opt){
   opt=opt||{};
@@ -8319,11 +9481,17 @@ function renderFighter(f,opt){
   g.beginPath();g.ellipse(0,-4,54,15,0,0,Math.PI*2);g.fill();
   g.restore();
   var tsq=f.turnT>0?Math.sin((1-f.turnT/.16)*Math.PI):0;
+  if(f.puppetLaunch){
+    g.translate(0,-92);g.rotate(f.puppetLaunch.spin||0);g.translate(0,92);
+    g.scale(1.08,.94);
+  }
   g.scale(f.facing*f.sx*(1-tsq*.2),f.sy*(1+tsq*.1));
   if(opt.alpha!==undefined)g.globalAlpha=opt.alpha;
   g.translate(0,-p.crouch);
   g.translate(0,-60+p.bob);g.rotate(p.bodyRot!==0?p.bodyRot:p.lean*.55);
   g.translate(0,60-p.bob);
+  if(c.id==='ou'&&!f.isPuppet&&!(f.puppet&&f.puppet.active)&&!f.puppetThrow&&!f.puppetReturning&&
+     !(f.state==='attack'&&f.move))drawOuBackPuppet(c);
   /* 专属服装统一保留基础身形，不做额外骨架或宽厚肩甲。 */
   /* 业火化身的两片火翼：必须在所有肢体之前画，才在身体后面 */
   /* 业火只烧刀，不烧人：原来这里会给人挂一对火翼（yanWings），
@@ -8370,6 +9538,12 @@ function renderFighter(f,opt){
     }else if(c.weapon==='claws'){
       var sbx=-12+Math.cos(p.armB)*44,sby=-108+Math.sin(p.armB)*44;
       g.save();g.translate(sbx,sby);g.rotate(p.armB*.85-.25);g.scale(.88,.88);drawWeapon(c,0,0,0);g.restore();
+    }else if(c.weapon==='wire'){
+      var obx=-12+Math.cos(p.armB)*44,oby=-108+Math.sin(p.armB)*44;
+      drawOuGuideRing(c,obx,oby,p.armB*.85-.25);
+    }else if(c.weapon==='puppet'){
+      var obx=-12+Math.cos(p.armB)*44,oby=-108+Math.sin(p.armB)*44;
+      g.save();g.translate(obx,oby);g.rotate(p.armB*.85-.25);g.scale(.88,.88);drawWeapon(c,0,0,0);g.restore();
     }
   }
   if(c.id==='yue')drawYueArmor(c,p);
@@ -8378,6 +9552,15 @@ function renderFighter(f,opt){
   if(c.id==='yan')drawYanArmor(c,p);
   if(c.id==='shi')drawShiArmor(c,p);
   if(c.id==='xiao')drawXiaoArmor(c,p);
+  if(c.id==='ou')drawOuArmor(c,p);
+  if(c.mirror){
+    /* 紫丝核心与交叉缝线让镜像在混战中仍可辨认，不遮挡复制来的武器和服装。 */
+    g.save();g.globalCompositeOperation='lighter';g.strokeStyle='#e8ccff';g.fillStyle='#c78cff';
+    g.shadowColor='#b86fff';g.shadowBlur=9;g.lineWidth=1.4;
+    g.beginPath();g.moveTo(0,-106);g.lineTo(7,-96);g.lineTo(0,-86);g.lineTo(-7,-96);g.closePath();g.fill();g.stroke();
+    g.globalAlpha=.62;g.beginPath();g.moveTo(-18,-108);g.lineTo(17,-72);g.moveTo(18,-108);g.lineTo(-17,-72);g.stroke();
+    g.restore();
+  }
   g.fillStyle=gradOf('h'+skinCol,function(){var hg=g.createRadialGradient(-3,-147,2,2,-140,19);
   hg.addColorStop(0,shade(skinCol,.26));hg.addColorStop(.62,skinCol);hg.addColorStop(1,shade(skinCol,-.16));
   return hg;});g.beginPath();g.arc(2,-140,17,0,Math.PI*2);g.fill();
@@ -8420,6 +9603,11 @@ function renderFighter(f,opt){
     g.beginPath();g.moveTo(-9,-150);g.lineTo(-3,-156);g.lineTo(5,-154);g.lineTo(10,-150);
     g.moveTo(-2,-155);g.lineTo(-1,-149);g.moveTo(4,-154);g.lineTo(5,-149);g.stroke();
     g.fillStyle='#ffb347';g.fillRect(8,-153,2,2);g.restore();
+  }else if(c.id==='ou'){
+    g.save();g.globalAlpha=.82;g.strokeStyle=c.color2;g.lineWidth=1.1;
+    g.beginPath();g.moveTo(-9,-150);g.lineTo(-2,-156);g.lineTo(4,-150);g.lineTo(10,-155);
+    g.moveTo(-2,-156);g.lineTo(-2,-148);g.moveTo(4,-150);g.lineTo(7,-146);g.stroke();
+    g.fillStyle=c.color;g.beginPath();g.arc(-2,-154,1.6,0,Math.PI*2);g.fill();g.restore();
   }
   if(c.id==='lie'&&p.handF)drawBoxerArm(f,p,c,'F');
   else{
@@ -8539,10 +9727,12 @@ function drawStunMarker(f){
 }
 
 /* ============================ 绘制：特效 ============================ */
-function drawEffects(){
+function drawEffects(filter){
   g.save();
   for(var i=effects.length-1;i>=0;i--){
-    var e=effects[i],a=e.life/e.max;
+    var e=effects[i];
+    if(filter==='normal'&&e.mirrorFx||filter==='mirror'&&!e.mirrorFx)continue;
+    var a=e.life/e.max;
     if(!(a>=0))a=0;else if(a>1)a=1;   /* 兜底：任何情况下不给负半径/NaN 传进 arc() */
     /* 最后一道闸：锚点或半径不是有限值的特效直接不画。
        createRadialGradient / createLinearGradient 拿到 NaN 会抛
@@ -10039,12 +11229,14 @@ function pGrad(kind,color,r){
   if(++pgCount>1600){pgCache={};pgCount=1;}   /* 兜底：颜色种类异常多时重置 */
   pgCache[key]=gr;return gr;
 }
-function drawParticles(){
+function drawParticles(filter){
   if(!particles.length)return;
   g.save();
   var particleOp=null,nextOp;
   for(var i=0;i<particles.length;i++){
-    var p=particles[i],a=p.life/p.max;
+    var p=particles[i];
+    if(filter==='normal'&&p.mirrorFx||filter==='mirror'&&!p.mirrorFx)continue;
+    var a=p.life/p.max;
     if(a<=.02)continue;                       /* 已经淡到看不见，直接跳过 */
     nextOp=p.add?'lighter':'source-over';
     if(nextOp!==particleOp){g.globalCompositeOperation=nextOp;particleOp=nextOp;}
@@ -10148,7 +11340,7 @@ function drawAfterimages(){
      敌人无法攻击到它（它不是 fighters 成员，只参与绘制与出手结算） */
   var anyClone=false;
   for(var ci=0;ci<fighters.length;ci++){
-    var cf=fighters[ci];
+    var cf=combatAvatar(fighters[ci]);
     if(cf&&cf.cloneT>0&&cf.state!=='ko'){
       anyClone=true;
       var gx=mirrorX(cf.x),ghost=Object.create(cf);
@@ -10184,7 +11376,7 @@ function drawAfterimages(){
   }
   g.save();g.globalCompositeOperation='lighter';
   for(var i=0;i<afterimages.length;i++){
-    var a=afterimages[i],ai=a.life/a.max*.45;
+    var a=afterimages[i],ai=a.life/a.max*.45*(a.mirrorFx?.58:1);
     if(!(ai>0))continue;
     /* 残像以前是「一颗硬边胶囊」：纯色 ellipse，上下都不收口。
        一两个还过得去，瞬移一次铺八个就并成一串紫色药丸。
@@ -10210,7 +11402,7 @@ function drawAfterimages(){
 }
 function drawScreenFx(){
   for(var i=0;i<screenFx.length;i++){
-    var s=screenFx[i],a=s.life/s.max;
+    var s=screenFx[i],a=s.life/s.max*(s.mirrorFx?.45:1);
     g.save();
     if(s.kind==='invert'){g.globalCompositeOperation='difference';g.globalAlpha=a*.8;
       g.fillStyle=s.color;g.fillRect(0,0,W,H);}
@@ -10426,6 +11618,11 @@ function skillStage(f,k){
   /* 只显示剩余可接续次数；未触发和冷却中都恢复普通键位／倒计时。 */
   if(f.cd[k]>0)return null;
   if(id==='lie'&&k==='i')return f.boxerChain>0&&f.boxerChain<3?{remaining:3-f.boxerChain}:null;
+  if(id==='ou'&&k==='o'){
+    if(f.ouO)return{remaining:f.ouO.remaining,locked:f.ouO.phase!=='ready'||f.ouO.remaining<=0};
+    if(f.stagePending&&f.stagePending.o)return{remaining:3};
+    return null;
+  }
   if(!f.stagePending||!f.stagePending[k])return null;
   if(id==='yan'&&k==='u'&&c&&c.key==='u')return{remaining:Math.max(1,4-(c.hits||0))};
   if(id==='lin'&&k==='i'&&f.cloneT>0)return{remaining:Math.max(1,CLONE_SWAPS-(f.cloneSwaps||0))};
@@ -10448,7 +11645,10 @@ function cdHud(f,x,y,flip){
     g.fillText('技 能 · 冷 却',x,y-9);}
   for(var i=0;i<SKILL_ORDER.length;i++){
     var k=SKILL_ORDER[i],s=(f.skills||SKILLS)[k],cd=f.cd[k],stage=skillStage(f,k),
-      stageLocked=!!(stage&&stage.locked),ready=cd<=0&&!stageLocked;
+      stageLocked=!!(stage&&stage.locked),
+      ouBlocked=f.c.id==='ou'&&(((k==='u'||k==='i')&&f.isPuppet)||
+        (k==='u'&&!f.isPuppet&&((f.puppet&&f.puppet.active)||f.puppetReturning))),
+      ready=cd<=0&&!stageLocked&&!ouBlocked;
     var bx=sx+i*(bw+gap),ratio=ready?0:clamp(cd/s.cd,0,1);
     /* 底：圆角深槽 */
     rrect(bx,y,bw,bh,7);
@@ -10474,7 +11674,7 @@ function cdHud(f,x,y,flip){
     if(textOn){
       g.textAlign='center';
       var klab=(SKILL_KEY_LABEL[f.side]||SKILL_KEY_LABEL[0])[k]||k.toUpperCase();
-      var shown=(stage&&!stageLocked)?String(stage.remaining):(ready?klab:(stageLocked?klab:cd.toFixed(1)));
+      var shown=ouBlocked?klab:((stage&&!stageLocked)?String(stage.remaining):(ready?klab:(stageLocked?klab:cd.toFixed(1))));
       g.font='900 '+(stage&&!stageLocked?16:(ready?15:14))+'px system-ui';
       g.fillStyle=stage&&!stageLocked?'#ffe6a1':(ready?'#c9ffd8':'#7e8bb0');
       g.fillText(shown,bx+bw/2,y+19);
@@ -10483,11 +11683,23 @@ function cdHud(f,x,y,flip){
   }
   g.restore();
 }
+function puppetHud(f,x,y,flip){
+  if(!f||!f.puppet||!f.puppet.active)return;
+  var ps=f.puppet,p=ps.entity;if(!p)return;
+  var w=248,bx=flip?x-w:x,hp=clamp(p.hp/p.maxHp,0,1);
+  g.save();g.textAlign=flip?'right':'left';g.font='800 10px system-ui';g.fillStyle='#cbb2ed';
+  g.fillText('傀儡 '+Math.ceil(p.hp)+' / '+p.maxHp+'  ·  '+ps.t.toFixed(1)+' 秒',x,y-6);
+  rrect(bx,y,w,7,3.5);g.fillStyle='rgba(8,10,22,.82)';g.fill();
+  var fw=Math.max(0,w*hp),fx=flip?bx+w-fw:bx;
+  if(fw>0){rrect(fx,y,fw,7,3.5);g.fillStyle=hp<.3?'#ff9a9a':'#b98aef';g.fill();}
+  g.restore();
+}
 function drawHUD(){
-  var f0=fighters[0],f1=fighters[1];
+  var f0=fighters[0],f1=fighters[1],a0=combatAvatar(f0),a1=combatAvatar(f1);
   hpBar(40,40,f0,false);hpBar(W-40,40,f1,true);
-  cycleHud(f0,40,150,false);cycleHud(f1,W-40,150,true);
-  cdHud(f0,40,196,false);cdHud(f1,W-40,196,true);
+  cycleHud(a0,40,150,false);cycleHud(a1,W-40,150,true);
+  cdHud(a0,40,196,false);cdHud(a1,W-40,196,true);
+  puppetHud(f0,40,246,false);puppetHud(f1,W-40,246,true);
   /* 技能状态由动作、粒子和冷却键位表达，不绘制额外战斗文字。 */
   g.save();g.textAlign='center';
   g.font='900 54px system-ui';g.fillStyle='#fff';g.shadowColor='#45d39a';g.shadowBlur=20;
@@ -10586,11 +11798,12 @@ function drawHelp(){
    ['蚀 · 蚀心','U 毒瓶碰人或落地成沼；I 心脏链接吸血叠层且普攻必中；O 引爆全部腐蚀与毒沼并吸取生命，不击倒'],
    ['硝 · 火线','U 双枪前后扫射 2.5 秒、可移动；I 可部署多座炮台；O 架枪再射，命中刷新冷却并保留 1 秒后摇'],
    ['烈 · 金拳','U 蓄力击退，撞墙/围绳回弹后眩晕 1 秒；I 共六拳；O 拳台 5 秒，双方同台时加速与霸体，2 秒后可引爆'],
+   ['偶 · 悬丝','普攻以小木偶抽出、回刮、绕身与下砸；U 镜像持续 10 秒，丝芯回体后冷却 10 秒；本体 I 贴缚猛拽'],
    ['回合','三局两胜 · 单局 99 秒 · H 开关本页 · M 静音 · Esc 返回标题并刷新封面']
   ];
-  /* 17 条：机制 9 + 角色 7 + 回合 1。行距 29、字号 12.5 —— 再宽就会顶出屏幕 */
+  /* 18 条：机制 9 + 角色 8 + 回合 1。行距 27、字号 12.5，完整容纳八名角色。 */
   for(var i=0;i<L.length;i++){
-    var y=104+i*29;
+    var y=104+i*27;
     g.save();g.textAlign='left';g.font='800 12.5px system-ui';g.fillStyle=i<9?'#ffd166':'#8fe3c8';
     g.fillText(L[i][0],132,y);
     g.font='600 12.5px system-ui';g.fillStyle='#c8d4ff';
@@ -10651,13 +11864,13 @@ function drawTitleV2(){
   g.strokeStyle='rgba(255,183,112,.12)';g.lineWidth=1;
   for(var i=0;i<7;i++){g.beginPath();g.moveTo(430+i*70,116);g.lineTo(350+i*70,390);g.stroke();}
   g.restore();
-  uiLeft('ASTRAL  //  COMBAT 07',34,40,11,'#8c9abb',800);
+  uiLeft('ASTRAL  //  COMBAT 08',34,40,11,'#8c9abb',800);
   uiRight('LOCAL ARENA  ·  BEST OF THREE',W-34,40,10,'#6f7d9e',700);
   textC('星 烬 对 决',W/2,206,82,'#fff8ee','#ff7448');
   textC('A S T R A L   C L A S H',W/2,248,18,'#ffc28d');
   g.save();var lg=g.createLinearGradient(420,0,860,0);lg.addColorStop(0,'rgba(255,104,73,0)');
   lg.addColorStop(.5,'#ffae72');lg.addColorStop(1,'rgba(255,104,73,0)');g.fillStyle=lg;g.fillRect(420,278,440,2);g.restore();
-  textC('七 名 斗 士  ·  七 套 战 斗 体 系',W/2,320,18,'#c8d5f2');
+  textC('八 名 斗 士  ·  八 套 战 斗 体 系',W/2,320,18,'#c8d5f2');
   textC('以招式撕开长夜，以连段决定胜负。',W/2,356,13,'#8290b2');
   button(BTN_PVP,'双 人 对 战','LOCAL VERSUS  ·  1');
   button(BTN_AI,'挑 战 A I','SINGLE PLAYER  ·  2','#8fc9ff');
@@ -10666,7 +11879,7 @@ function drawTitleV2(){
     var tx=W/2-230+i*230;g.save();g.textAlign='center';g.fillStyle='#ffbf86';g.font='900 25px system-ui';
     g.fillText(tags[i][0],tx,580);g.fillStyle='#8b98b8';g.font='700 11px system-ui';g.fillText(tags[i][1],tx,600);g.restore();
   }
-  uiLeft('七人同场  ·  三局两胜  ·  完整本地对战',34,H-28,11,'#697793',700);
+  uiLeft('八人同场  ·  三局两胜  ·  完整本地对战',34,H-28,11,'#697793',700);
   uiRight('M  声音  ·  F2  渲染倍率',W-34,H-28,10,'#697793',700);
 }
 function drawSelectV2(){
@@ -10828,8 +12041,16 @@ function loop(ts){
       drawAfterimages();
       /* 炮台是场上实体：和角色同一层（source-over），才会真的「暗」下去 */
       drawTurrets();
-      renderFighter(fighters[0],{});renderFighter(fighters[1],{});
-      drawStunMarker(fighters[0]);drawStunMarker(fighters[1]);
+      for(var rf=0;rf<2;rf++){
+        var rm=fighters[rf],rp=rm.puppet&&rm.puppet.active?rm.puppet.entity:null;
+        renderFighter(rm,rp?{alpha:.26}:{});
+      }
+      for(var rp2=0;rp2<2;rp2++){
+        var rm2=fighters[rp2],pe=rm2.puppet&&rm2.puppet.active?rm2.puppet.entity:null;
+        if(pe)renderFighter(pe,{});
+      }
+      drawPuppetSystems();
+      drawStunMarker(combatAvatar(fighters[0]));drawStunMarker(combatAvatar(fighters[1]));
     }
     /* 炮台仪表夹在这里：受震屏影响（跟物件一起晃），但不进 bloom */
     drawTurretHud();

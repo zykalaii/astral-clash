@@ -18,7 +18,7 @@
    星烬对决 · ASTRAL CLASH
    原创斗士 / 四段普攻 / 独立技能体系 / 本地双人与 AI 对战
    ================================================================ */
-var cv=document.getElementById('cv'),g=cv.getContext('2d',{alpha:true,desynchronized:true});
+var cv=document.getElementById('cv'),g=cv.getContext('2d',{alpha:true,desynchronized:false});
 try{
   var _p=Object.getPrototypeOf(g),_d=_p&&Object.getOwnPropertyDescriptor(_p,'shadowBlur');
   if(_d&&_d.set)Object.defineProperty(g,'shadowBlur',{configurable:true,enumerable:true,writable:true,value:0});
@@ -220,8 +220,9 @@ function resize(){
   var dpr=Math.max(1,window.devicePixelRatio||1);
   /* 局外固定 2.0 超采样；战斗严格使用 BATTLE_K，不再被窗口像素比隐式降档。 */
   if(!KINIT){K=2;KINIT=true;}
-  /* 特效层不跟到 2.5×：光晕本来就是糊的，跟着放大只是白烧 GPU；封顶 1.5× */
-  FK=Math.min(1.5,Math.max(1,s*dpr));
+  /* 战斗特效层与玩家所选倍率一致：1× 不再被高 DPI 偷升到 1.5×。
+     1.5× / 2× 及局外 2× 仍保留原有清晰度；粒子、光效数量完全不变。 */
+  FK=qualityFight===true?Math.min(1.5,K):Math.min(1.5,Math.max(1,s*dpr));
   cv.style.width=(W*s)+'px';cv.style.height=(H*s)+'px';
   cv.width=Math.max(1,Math.round(W*K));cv.height=Math.max(1,Math.round(H*K));
   g.setTransform(K,0,0,K,0,0);
@@ -273,12 +274,12 @@ cv.addEventListener('mousedown',function(e){var r=cv.getBoundingClientRect();
 function inBox(x,y,b){return x>=b[0]&&x<=b[0]+b[2]&&y>=b[1]&&y<=b[1]+b[3];}
 
 /* ============================ 音频 ============================
-   战斗音效约 -7 LUFS，音乐约 -10 LUFS，两条总线独立控制增益。
+   战斗音效约 -6 LUFS，音乐约 -11 LUFS，两条总线独立控制增益。
    不再用动态压缩或峰值限制压低任何一边。 */
-var AC=null,master=null,audioComp=null,muted=false,nBuf=null,distCurve=null;
-/* SFX：-9.14 LUFS 基准上提升约 2 dB（5.75×），输出约 -7.14 LUFS。
-   BGM：-9.9 LUFS 母带降低约 0.09 dB（0.99×），输出约 -9.99 LUFS。 */
-var SFX_VOLUME=5.75,BGM_URL='audio/pixel-combo.ogg',BGM_VOLUME=.99;
+var AC=null,master=null,audioComp=null,muted=false,bgmMuted=false,nBuf=null,distCurve=null;
+/* SFX：-9.14 LUFS 基准上提升约 3.14 dB（6.56×），输出约 -6 LUFS。
+   BGM：-9.9 LUFS 母带降低约 1.1 dB（0.88×），输出约 -11.01 LUFS。 */
+var SFX_VOLUME=6.56,BGM_URL='audio/pixel-combo.ogg',BGM_VOLUME=.88;
 var bgmBuffer=null,bgmSource=null,bgmGain=null,bgmLoading=false,bgmWanted=false,bgmFailed=false;
 var sfxLast=Object.create(null);
 function initAudio(){
@@ -421,9 +422,12 @@ function sfx(k,v){
 /* 战斗 BGM：独立音频文件 + Web Audio 缓冲循环，避免 HTMLAudio 在循环接缝处卡顿。
    VS 期间只预载不发声；真正进入 battle 才播放，离开战斗立即停止。
    音乐与音效使用独立增益后汇入同一输出，避免一边的音量设置改变另一边。 */
+function updateBgmGain(){
+  if(AC&&bgmGain)bgmGain.gain.setTargetAtTime((muted||bgmMuted)?0:BGM_VOLUME,AC.currentTime,.025);
+}
 function ensureBattleBgmGain(){
   if(!AC||!master)return null;
-  if(!bgmGain){bgmGain=AC.createGain();bgmGain.gain.value=muted?0:BGM_VOLUME;bgmGain.connect(audioComp);}
+  if(!bgmGain){bgmGain=AC.createGain();bgmGain.gain.value=0;bgmGain.connect(audioComp);updateBgmGain();}
   return bgmGain;
 }
 function loadBattleBgm(){
@@ -1004,13 +1008,13 @@ var YUE={id:'yue',name:'岳',title:'天 衡',el:'重',color:'#6ee0a6',color2:'#d
      等他快站起来时松手，抬空/落锤刚好落下，连段是成立的。
      1.25 秒那种长度不是蓄力，是站桩挨打：按满之前对手早就站好了。 */
    u:{name:'悬岳·天坠',cd:11.5,charge:.50,minChg:.10,recovery:.40,
-     desc:'按住 U 将未防御的对手垂直抬起，松手坠地造成 36→64 伤害并眩晕 1 秒。满蓄命中后按自身已损失生命的 20% 获得 10 秒护盾，上限为最大生命的 45%；护盾存在时霸体。霸体敌人同样会被抬起和坠地，但免受击与眩晕'},
+     desc:'按住 U 将未防御的对手垂直抬起，松手坠地造成 36→64 伤害；眩晕时长与蓄力比例一致，满蓄为 1 秒。满蓄命中后按自身已损失生命的 20% 获得 10 秒护盾，上限为最大生命的 45%；护盾存在时霸体。霸体敌人同样会被抬起和坠地，但免受击与眩晕'},
    i:{name:'引力·牵山',cd:8.5,startup:.18,recovery:.30,desc:'把对手吸到身前：未防御时造成 40 伤害并接续硬直；防御时仍然拉动，但不掉血、不打断防御。可先用位移惩罚站桩防御，再寻找真正的出手机会'},
    /* 落锤·震地（蓄力版）：按住 O 举锤，松手砸地。
       和 U 同一套节奏 —— 岳这个人出手前永远在「攒」，攒多久、砸多重。
       蓄力不改变判定范围（本来就是整块地面），改变的是痛的量和晕的时长。 */
    o:{name:'崩岳·地鸣',cd:11.0,charge:.50,minChg:.10,recovery:.46,
-      desc:'按住 O 蓄势，松手震击全场地面：站地对手受到 30→56 伤害并眩晕 1 秒；防御只减半伤害，跳跃可完全躲开，霸体免晕。满蓄命中未防御目标时获得与 U 相同的护盾'},
+      desc:'按住 O 蓄势，松手震击全场地面：站地对手受到 30→56 伤害；眩晕时长与蓄力比例一致，满蓄为 1 秒。防御只减半伤害，跳跃可完全躲开，霸体免晕。满蓄命中未防御目标时获得与 U 相同的护盾'},
    l:COMMON_L}};
 /* 凛 · 冰蓝霜华 / 落雪·镜像·冰封：与岳完全不同的第二套特效语汇（无吸无拉） */
 var LIN={id:'lin',name:'凛',title:'镜 霜',el:'冰',color:'#4fd8ff',color2:'#e6fbff',
@@ -2134,7 +2138,7 @@ function crushFx(x,y,att,heavy){
 }
 /* 保留原函数名：所有老调用点自动升级成「重」的一整套 */
 
-/* 岳 · 抬空二段「崩地」：把浮空的对手从半空整块砸进地面，站着眩晕 1 秒 */
+/* 岳 · 抬空二段「崩地」：眩晕随蓄力比例增加，满蓄站立眩晕 1 秒 */
 /* ------------------------------------------------------------------
    岳 · 抬空·浮岳（U，蓄力版）
    蓄力期间每帧跑一次：
@@ -2238,7 +2242,7 @@ function slamDown(f,ht){
   f._slamFull=(t>=.95);f._slamDmg=0;   /* U 的「满蓄」= 抬到最高 */
   var col=f.c.color,col2=f.c.color2;
   var dmg=Math.round(lerp(36,64,t))*attackScale(f);
-  var stun=1.0;                         /* 眩晕固定 1 秒：高度只换伤害 */
+  var stun=t;                            /* 眩晕与蓄力比例一致，满蓄仍为 1 秒 */
   var dropY=o.y-95;                       /* 砸下来之前的高度，用来画那道坠落光柱 */
   /* 锤子是往前砸的（一个收势），人是在原地被砸下去的 ——
      所以锤头那一圈光画在锤头的落点上，人这边只有「坠地」的烟和碎石。
@@ -2249,7 +2253,7 @@ function slamDown(f,ht){
   for(var gk=effects.length-1;gk>=0;gk--){
     if(effects[gk].kind==='grav'&&Math.abs(effects[gk].x-f.x)<240)effects.splice(gk,1);
   }
-  /* 状态：不倒地，站着眩晕（时长随高度 1.0~1.8 秒）。
+  /* 状态：不倒地，站着眩晕（0~1 秒，与蓄力比例一致）。
      「站着晕」而不是「倒地」，是为了让岳能接着 I 拽回来再抬第二次，
      凑成 U→I→U 的连段；倒地起身的无敌反而会把这个连段切断。 */
   var liftArmor=o.yueLiftArmor;
@@ -2319,7 +2323,7 @@ function slamDown(f,ht){
    一锤砸在地面上，震波顺着地面往两边滚。整招只问一件事：脚离地了没有。
    于是「跳」就是唯一解 —— 不用记帧数，看见锤子举过头顶就跳。
    波速 1600 px/s，站在场边的人其实有 0.6 秒可以反应；
-   正因为躲得掉，它才敢给 2 秒眩晕。
+   眩晕随蓄力比例增加，满蓄保持 1 秒；跳跃仍然是最明确的应对方式。
    ------------------------------------------------------------------ */
 var QUAKE_DMG=18;
 function onGroundNow(o){
@@ -2329,7 +2333,7 @@ function onGroundNow(o){
   return o.y>=GROUND-10;
 }
 /* 波到脚下这一帧才结算 —— 所以「看到了再跳」是真的来得及，而不是靠预判
-   dmgIn / stunIn 由落锤的蓄力进度解出来：轻点只震一下，按满能把人按在地上两秒半。 */
+   dmgIn / stunIn 由落锤的蓄力进度解出来：轻点只震一下，满蓄眩晕 1 秒。 */
 /* ===== 岳 · 满蓄加盾 =====
    满蓄命中后，按「岳自己已损失血量」的 20% 凝成护盾（10 秒，封顶半条血）。
    基数是「已损失血量」而不是「本次伤害」：28 伤害的 20% 只有 6 点，
@@ -2410,7 +2414,7 @@ function yueQuakeHit(att,def,hx,dmgIn,stunIn){
 function yueSlam(f,pr){
   var col=f.c.color,col2=f.c.color2;
   /* t = 松手那一刻的蓄力进度。判定范围不随蓄力变（本来就是整块地面），
-     变的是伤害 10→26、震晕 1.1→2.6 秒、以及那片绿光烧多久。 */
+     变的是伤害 30→56、眩晕 0→1 秒、以及那片绿光烧多久。 */
   var t=clamp(pr===undefined?1:pr,0,1);
   /* 满蓄判定：0.95 以上算满。两处震地（U 抬空崩地 / O 落锤）都走这个函数，
      所以标记与护盾只需要在这里判一次。 */
@@ -2418,7 +2422,7 @@ function yueSlam(f,pr){
   f._slamDmg=0;
   f._slamHitOpen=false;
   var dmg=Math.round(lerp(30,56,t));
-  var stun=1.0;                         /* 眩晕固定 1 秒：蓄力只换伤害 */
+  var stun=t;                            /* 眩晕与蓄力比例一致，满蓄仍为 1 秒 */
   /* 落点写死成「砸下去之后锤头所在的位置」＝身前 104px。
      绝对不能读 hammerTip：松手前锤子是举在脑后的，按那一刻的锤头算落点，
      绿圈会开在人背后（实测 dx=-121）。而这个 104 是砸地姿势解出来的固定值，
@@ -2755,6 +2759,10 @@ function boxerKnockbackUpdate(f,dt){
   if(f.hp<=0||f.state==='ko'){f.boxerKnockback=null;return;}
   var owner=r.owner;
   if(!owner||owner.hp<=0){f.boxerKnockback=null;f.state='idle';return;}
+  /* 击退状态挂在受击者身上，但视觉归属仍是最初出拳的人。
+     傀儡复制烈时若不切换归属，撞墙拳压、碎光和拖尾会走原角色全亮层，
+     在场地边缘莫名冒出红色光辉；外层 updateFighter 的 finally 会恢复原归属。 */
+  FX_OWNER=owner;
   r.t+=dt;r.age=(r.age||0)+dt;f.vx=0;f.vy=0;f.y=GROUND;f.ground=true;
   var attackRing=r.arena&&owner.boxerArena===r.arena?r.arena:null;
   /* 攻击方与受击方可能各有一座拳台。把双方当前有效的边界合并，
@@ -7921,7 +7929,7 @@ function battleUpdate(dt){
 function handleGlobal(){
   if(kp(['KeyM'])){
     muted=!muted;toast(muted?'已静音':'声音开启');
-    if(AC&&bgmGain)bgmGain.gain.setTargetAtTime(muted?0:BGM_VOLUME,AC.currentTime,.025);
+    updateBgmGain();
   }
   if(game.intro>=0){
     if(kp(['Escape','KeyH','Enter'])){game.intro=-1;sfx('ui');}
@@ -7978,9 +7986,13 @@ function handleGlobal(){
 }
 var BTN_PVP=[W/2-326,448,304,70],BTN_AI=[W/2+22,448,304,70],
   BTN_BACK=[30,24,88,32],BTN_START=[W/2-132,616,264,48],
-  BTN_INTRO_CLOSE=[1070,52,100,34],
+  BTN_INTRO_CLOSE=[1070,52,100,34],BTN_BGM=[W-64,H-44,48,28],
   BTN_REMATCH=[W/2-262,420,244,62],BTN_RESULT_TITLE=[W/2+18,420,244,62];
 function sceneClick(x,y){
+  if(game.scene==='battle'&&!game.help&&inBox(x,y,BTN_BGM)){
+    bgmMuted=!bgmMuted;ensureBattleBgmGain();updateBgmGain();
+    toast(bgmMuted?'战斗音乐已关闭':'战斗音乐已开启');sfx('ui',.65);return;
+  }
   if(game.intro>=0){
     if(inBox(x,y,BTN_INTRO_CLOSE)){game.intro=-1;sfx('ui');}
     return;
@@ -11755,6 +11767,18 @@ function puppetHud(f,x,y,flip){
   if(fw>0){rrect(fx,y,fw,7,3.5);g.fillStyle=hp<.3?'#ff9a9a':'#b98aef';g.fill();}
   g.restore();
 }
+function drawBgmToggle(){
+  var b=BTN_BGM,off=muted||bgmMuted,hover=inBox(mouse.x,mouse.y,b);
+  g.save();g.globalAlpha=hover?1:.82;
+  rrect(b[0],b[1],b[2],b[3],8);g.fillStyle='rgba(7,10,24,.78)';g.fill();
+  g.strokeStyle=off?'rgba(154,163,190,.42)':'rgba(164,255,203,.48)';g.lineWidth=1;g.stroke();
+  g.textAlign='left';g.font='800 15px system-ui';g.fillStyle=off?'#9aa3b8':'#d8ffe8';
+  g.fillText('♪',b[0]+7,b[1]+19);
+  g.font='800 9px system-ui';g.fillStyle=off?'#8791a8':'#a4ffcb';g.fillText('BGM',b[0]+22,b[1]+18);
+  if(off){g.strokeStyle='#ff8b91';g.lineWidth=1.8;g.beginPath();
+    g.moveTo(b[0]+6,b[1]+22);g.lineTo(b[0]+20,b[1]+6);g.stroke();}
+  g.restore();
+}
 function drawHUD(){
   var f0=fighters[0],f1=fighters[1],a0=combatAvatar(f0),a1=combatAvatar(f1);
   hpBar(40,40,f0,false);hpBar(W-40,40,f1,true);
@@ -11830,6 +11854,7 @@ function drawHUD(){
     }
   }
   g.restore();
+  drawBgmToggle();
 }
 
 
@@ -11860,7 +11885,7 @@ function drawHelp(){
    ['硝 · 火线','U 双枪前后扫射 2.5 秒、可移动；I 可部署多座炮台；O 架枪再射，命中刷新冷却并保留 1 秒后摇'],
    ['烈 · 金拳','U 蓄力击退，撞墙/围绳回弹后眩晕 1 秒；I 共六拳；O 拳台 5 秒，双方同台时加速与霸体，2 秒后可引爆'],
    ['偶 · 悬丝','普攻以小木偶抽出、回刮、绕身与下砸；U 镜像持续 10 秒，丝芯回体后冷却 10 秒；本体 I 贴缚猛拽'],
-   ['回合','三局两胜 · 单局 99 秒 · H 开关本页 · M 静音 · Esc 返回标题并刷新封面']
+   ['回合','三局两胜 · 单局 99 秒 · H 开关本页 · M 全局静音 · 右下角 BGM 仅开关音乐 · Esc 返回标题']
   ];
   /* 行距与字号按当前说明内容设置，角色条目随阵容一起维护。 */
   for(var i=0;i<L.length;i++){

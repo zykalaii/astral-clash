@@ -275,7 +275,9 @@ function inBox(x,y,b){return x>=b[0]&&x<=b[0]+b[2]&&y>=b[1]&&y<=b[1]+b[3];}
 /* ============================ 音频 ============================
    全程序化分层合成：瞬态（擦响/裂纹）→ 材质（拳肉/金属/晶体）→ 低频重量。
    所有效果共享压缩器，密集连段不会靠简单叠加音量来制造“更响”的假打击感。 */
-var AC=null,master=null,audioComp=null,muted=false,bgmT=0,bgmStep=0,nBuf=null,distCurve=null;
+var AC=null,master=null,audioComp=null,muted=false,nBuf=null,distCurve=null;
+var BGM_URL='audio/pixel-combo.ogg',BGM_VOLUME=.22;
+var bgmBuffer=null,bgmSource=null,bgmGain=null,bgmLoading=false,bgmWanted=false,bgmFailed=false;
 var sfxLast=Object.create(null);
 function initAudio(){
   if(AC){if(AC.state==='suspended')AC.resume().catch(function(){});return;}
@@ -413,14 +415,48 @@ function sfx(k,v){
     case 'fireball':noise(.28,.16*v,1900,190,0,true);tone(138,.26,'sine',.095*v,48);break;
   }
 }
-function bgm(dt){
-  if(!AC||muted||game.scene!=='battle')return;
-  bgmT-=dt;if(bgmT>0)return;
-  bgmT=.2273;
-  var s=bgmStep++%16;
-  if(s%4===0){tone(55,.16,'sine',.075,40);noise(.06,.045,120,300);}
-  if(s===4||s===12)noise(.11,.055,1800,600);
-  if(s%2===0)tone([110,110,146.8,110,164.8,110,146.8,98][(s/2)|0],.1,'triangle',.028);
+/* 战斗 BGM：独立音频文件 + Web Audio 缓冲循环，避免 HTMLAudio 在循环接缝处卡顿。
+   VS 期间只预载不发声；真正进入 battle 才播放，离开战斗立即停止。
+   音乐与打击音效共用 master / compressor，重击到来时会自然让出动态空间。 */
+function ensureBattleBgmGain(){
+  if(!AC||!master)return null;
+  if(!bgmGain){bgmGain=AC.createGain();bgmGain.gain.value=muted?0:BGM_VOLUME;bgmGain.connect(master);}
+  return bgmGain;
+}
+function loadBattleBgm(){
+  if(!AC||bgmBuffer||bgmLoading||bgmFailed)return;
+  bgmLoading=true;
+  fetch(BGM_URL).then(function(res){
+    if(!res.ok)throw new Error('BGM request failed');return res.arrayBuffer();
+  }).then(function(bytes){return AC.decodeAudioData(bytes);}).then(function(buffer){
+    bgmBuffer=buffer;bgmLoading=false;if(bgmWanted)startBattleBgm();
+  }).catch(function(){bgmLoading=false;bgmFailed=true;});
+}
+function startBattleBgm(){
+  bgmWanted=true;
+  if(!ensureBattleBgmGain())return;
+  if(bgmSource)return;
+  if(!bgmBuffer){loadBattleBgm();return;}
+  var src=AC.createBufferSource();src.buffer=bgmBuffer;src.loop=true;
+  src.connect(bgmGain);bgmSource=src;
+  src.onended=function(){if(bgmSource===src)bgmSource=null;src.disconnect();};
+  src.start(0);
+}
+function stopBattleBgm(){
+  bgmWanted=false;
+  if(!bgmSource)return;
+  var src=bgmSource;bgmSource=null;src.onended=null;
+  try{src.stop();}catch(e){}
+  src.disconnect();
+}
+function bgm(){
+  if(game.scene!=='battle'){
+    stopBattleBgm();
+    /* 选人后的 VS 只有 1.4 秒，利用这段时间解码，正式开战即可出声。 */
+    if(game.scene==='vs'&&AC)loadBattleBgm();
+    return;
+  }
+  startBattleBgm();
 }
 
 /* ============================ 特效 ============================ */
@@ -3370,7 +3406,7 @@ function ouDashPerform(f){
   var st=f.ouO;
   if(!st){
     st=f.ouO={step:0,remaining:3,phase:'ready',phaseT:0,window:OU_DASH_WINDOW,
-      lock:0,flashT:0,points:[{x:f.x,y:f.y-96}],lines:[],merged:null,mergeT:0,
+      lock:0,flashT:0,lines:[],merged:null,mergeT:0,
       cutT:0,tick:0,tickIndex:0,hits:0};
   }
   if(st.phase!=='ready'||st.remaining<=0)return false;
@@ -3380,7 +3416,7 @@ function ouDashPerform(f){
   var tx=clamp(sx+v.dx*distX,86,W-86),ty=clamp(sy+v.dy*distY,GROUND-286,GROUND);
   var x1=sx,y1=sy-96,x2=tx,y2=ty-96;
   st.lines.push({x1:x1,y1:y1,x2:x2,y2:y2,seed:st.step*1.71+.4});
-  st.points.push({x:x2,y:y2});st.step++;st.remaining--;st.window=OU_DASH_WINDOW;
+  st.step++;st.remaining--;st.window=OU_DASH_WINDOW;
   st.phaseT=0;st.flashT=.16;st.lock=.13;
   for(var a=0;a<7;a++){
     var q=(a+1)/8;
@@ -3413,19 +3449,18 @@ function ouDashPerform(f){
   }
   return true;
 }
-/* 永远只比较“当前两段线”的四个端点：
-   第二闪比较 A/B 与 C/D；第三闪比较已合并线两端与新闪现线两端。
-   不翻历史点，不补竖线；主线方向取最新闪现方向，第三闪因此决定最终连裁与防御方向。 */
+/* 永远只合并“当前两条线”，并以每次闪现记录的真实线段为唯一数据源：
+   第二闪读取第一条 A/B 与第二条 C/D；第三闪读取已合并线与最新闪现线。
+   候选点必须分别从两条线中各取一个，不能拿同一条线的两个端点冒充合并结果。
+   因此段间自由移动不会漏掉 C，贴地横闪也不会抹掉空中旧线；不翻历史点、不补竖线。 */
 function ouDashMerge(f,st){
-  var candidates;
-  if(st.step===2)candidates=st.points;
-  else{
-    var previous=st.merged,current=st.lines[st.lines.length-1];
-    candidates=[{x:previous.x1,y:previous.y1},{x:previous.x2,y:previous.y2},
-      {x:current.x1,y:current.y1},{x:current.x2,y:current.y2}];
-  }
-  var best=-1,bestA=candidates[0],bestB=candidates[1];
-  for(var i=0;i<candidates.length;i++)for(var j=i+1;j<candidates.length;j++){
+  var current=st.lines[st.lines.length-1];
+  var previous=st.step===2?st.lines[st.lines.length-2]:st.merged;
+  if(!previous||!current)return;
+  var candidates=[{x:previous.x1,y:previous.y1},{x:previous.x2,y:previous.y2},
+    {x:current.x1,y:current.y1},{x:current.x2,y:current.y2}];
+  var best=-1,bestA=candidates[0],bestB=candidates[2];
+  for(var i=0;i<2;i++)for(var j=2;j<4;j++){
     var a=candidates[i],b=candidates[j],d=(a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y);
     if(d>best){best=d;bestA=a;bestB=b;}
   }
@@ -7865,7 +7900,10 @@ function battleUpdate(dt){
   }
 }
 function handleGlobal(){
-  if(kp(['KeyM'])){muted=!muted;toast(muted?'已静音':'音效开启');}
+  if(kp(['KeyM'])){
+    muted=!muted;toast(muted?'已静音':'声音开启');
+    if(AC&&bgmGain)bgmGain.gain.setTargetAtTime(muted?0:BGM_VOLUME,AC.currentTime,.025);
+  }
   if(game.intro>=0){
     if(kp(['Escape','KeyH','Enter'])){game.intro=-1;sfx('ui');}
     return;
@@ -9307,7 +9345,7 @@ function drawOuDashThread(f,line,dim,hot,index){
   g.beginPath();g.arc(px,py,hot?3.2:2,0,Math.PI*2);g.fill();g.restore();
 }
 function drawOuDash(f){
-  var st=f&&f.ouO;if(!st||!st.points||st.points.length<2)return;
+  var st=f&&f.ouO;if(!st||!st.lines||!st.lines.length)return;
   var dim=f.isPuppet?.58:1,cut=st.phase==='cut',fade=cut?clamp((1.16-st.cutT)/.18,0,1):1;
   g.save();
   if(st.merged){
@@ -9316,7 +9354,11 @@ function drawOuDash(f){
       drawOuDashThread(f,st.lines[old],dim*(st.mergeT/.24)*.24,false,old);
     drawOuDashThread(f,st.merged,dim*fade,cut||st.mergeT>0,3);
   }else for(var i=0;i<st.lines.length;i++)drawOuDashThread(f,st.lines[i],dim*fade,false,i);
-  var nodes=st.merged?[{x:st.merged.x1,y:st.merged.y1},{x:st.merged.x2,y:st.merged.y2}]:st.points;
+  var nodes=[];
+  if(st.merged)nodes=[{x:st.merged.x1,y:st.merged.y1},{x:st.merged.x2,y:st.merged.y2}];
+  else for(var n=0;n<st.lines.length;n++){
+    nodes.push({x:st.lines[n].x1,y:st.lines[n].y1},{x:st.lines[n].x2,y:st.lines[n].y2});
+  }
   g.save();g.globalCompositeOperation='lighter';
   for(var p=0;p<nodes.length;p++){
     var pt=nodes[p],pr=cut?5.5:3.8;
@@ -12023,7 +12065,7 @@ function loop(ts){
   if(mouse.click){sceneClick(mouse.x,mouse.y);mouse.click=false;}
   if(game.scene==='vs'){game.vsT+=real;if(game.vsT>=1.4)initBattle();}
   if(game.scene==='battle'&&!game.help)battleUpdate(dt);
-  updateFx(real);bgm(real);
+  updateFx(real);bgm();
   shadowScale=1;
   /* 界面文字始终显示；攻击特效只绘制图形，不生成技能文字。 */
   textOn=true;

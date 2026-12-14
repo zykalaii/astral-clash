@@ -273,20 +273,23 @@ cv.addEventListener('mousedown',function(e){var r=cv.getBoundingClientRect();
 function inBox(x,y,b){return x>=b[0]&&x<=b[0]+b[2]&&y>=b[1]&&y<=b[1]+b[3];}
 
 /* ============================ 音频 ============================
-   全程序化分层合成：瞬态（擦响/裂纹）→ 材质（拳肉/金属/晶体）→ 低频重量。
-   所有效果共享压缩器，密集连段不会靠简单叠加音量来制造“更响”的假打击感。 */
+   战斗音效约 -7 LUFS，音乐约 -10 LUFS，两条总线独立控制增益。
+   不再用动态压缩或峰值限制压低任何一边。 */
 var AC=null,master=null,audioComp=null,muted=false,nBuf=null,distCurve=null;
-var BGM_URL='audio/pixel-combo.ogg',BGM_VOLUME=.22;
+/* SFX：-9.14 LUFS 基准上提升约 2 dB（5.75×），输出约 -7.14 LUFS。
+   BGM：-9.9 LUFS 母带降低约 0.09 dB（0.99×），输出约 -9.99 LUFS。 */
+var SFX_VOLUME=5.75,BGM_URL='audio/pixel-combo.ogg',BGM_VOLUME=.99;
 var bgmBuffer=null,bgmSource=null,bgmGain=null,bgmLoading=false,bgmWanted=false,bgmFailed=false;
 var sfxLast=Object.create(null);
 function initAudio(){
   if(AC){if(AC.state==='suspended')AC.resume().catch(function(){});return;}
   try{
     AC=new (window.AudioContext||window.webkitAudioContext)();
-    master=AC.createGain();master.gain.value=.48;
+    master=AC.createGain();master.gain.value=SFX_VOLUME;
     audioComp=AC.createDynamicsCompressor();
-    audioComp.threshold.value=-18;audioComp.knee.value=16;audioComp.ratio.value=5;
-    audioComp.attack.value=.002;audioComp.release.value=.16;
+    /* 保留同一输出节点，但关闭压缩：响度由两条总线的实测增益决定。 */
+    audioComp.threshold.value=0;audioComp.knee.value=0;audioComp.ratio.value=1;
+    audioComp.attack.value=.003;audioComp.release.value=.1;
     master.connect(audioComp);audioComp.connect(AC.destination);
   }catch(e){AC=null;master=null;audioComp=null;}
 }
@@ -417,10 +420,10 @@ function sfx(k,v){
 }
 /* 战斗 BGM：独立音频文件 + Web Audio 缓冲循环，避免 HTMLAudio 在循环接缝处卡顿。
    VS 期间只预载不发声；真正进入 battle 才播放，离开战斗立即停止。
-   音乐与打击音效共用 master / compressor，重击到来时会自然让出动态空间。 */
+   音乐与音效使用独立增益后汇入同一输出，避免一边的音量设置改变另一边。 */
 function ensureBattleBgmGain(){
   if(!AC||!master)return null;
-  if(!bgmGain){bgmGain=AC.createGain();bgmGain.gain.value=muted?0:BGM_VOLUME;bgmGain.connect(master);}
+  if(!bgmGain){bgmGain=AC.createGain();bgmGain.gain.value=muted?0:BGM_VOLUME;bgmGain.connect(audioComp);}
   return bgmGain;
 }
 function loadBattleBgm(){
@@ -1364,6 +1367,15 @@ function Fighter(side,charIdx){
   this.aiT=0;this.aiGuardT=0;this.wins=0;
 }
 function combatAvatar(f){return f&&f.puppet&&f.puppet.active&&f.puppet.entity?f.puppet.entity:f;}
+function puppetSharesCleanse(f){return !!(f&&f.isPuppet&&f.puppetOwner);}
+function sharePuppetCleanse(p,master){
+  /* L 的唯一数据源始终是偶本体。傀儡读写 CD / 剩余免控时直接转发，
+     不使用“召唤时复制、回收时再覆盖”的两份快照，避免来回切换后刷新冷却。 */
+  Object.defineProperty(p.cd,'l',{enumerable:true,configurable:true,
+    get:function(){return master.cd.l;},set:function(v){master.cd.l=v;}});
+  Object.defineProperty(p,'immune',{enumerable:true,configurable:true,
+    get:function(){return master.immune;},set:function(v){master.immune=v;}});
+}
 function other(f){return combatAvatar(fighters[1-f.side]);}
 function attackScale(att){return att&&isFinite(att.dmgScale)?att.dmgScale:1;}
 function canAct(f){return f.state==='idle'||f.state==='run'||f.state==='guard'||
@@ -3051,6 +3063,7 @@ function puppetActivate(master){
   p.maxHp=PUPPET_HP;p.hp=PUPPET_HP;p.hpDisp=PUPPET_HP;
   p.x=master.x;p.y=GROUND;p.facing=master.facing;p.facingOld=p.facing;
   p.cd={u:0,i:0,o:0,l:0};p.stagePending={u:false,i:false,o:false,l:false};
+  sharePuppetCleanse(p,master);
   var ex=clamp(master.x+master.facing*250,86,W-86);
   p.puppetLaunch={t:0,dur:.32,sx:master.x,sy:GROUND,ex:ex,dir:master.facing,hit:false,spin:0,trail:0};
   master.puppet={active:true,entity:p,t:PUPPET_DURATION,max:PUPPET_DURATION};
@@ -3149,7 +3162,7 @@ function puppetFinish(master,destroyed,noRecall){
   if(p&&!noRecall)puppetRecallStart(master,p,destroyed);
   if(p){
     puppetDetachSkills(p);
-    /* 镜像技能使用独立冷却；回体绝不能把对手的 CD 或分段状态写回偶本体。 */
+    /* 镜像的 U / I / O 使用独立冷却；通用 L 已由访问器与本体实时共享。 */
     for(var i=0;i<(destroyed?28:18);i++){
       var a=rnd(0,6.283),sp=rnd(100,destroyed?420:260);
       P({x:p.x,y:p.y-96,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-70,g:330,drag:1.1,
@@ -3235,6 +3248,8 @@ function updatePuppetMaster(f,dt){
   ps.t=Math.max(0,ps.t-dt);
   f.state='idle';f.stateT+=dt;f.vx=0;f.cast=null;f.move=null;
   for(var k in f.cd)if(f.cd[k]>0)f.cd[k]=Math.max(0,f.cd[k]-dt);
+  /* 傀儡出战期间本体不更新常规状态；共享的 L 免控在这里只递减一次。 */
+  if(f.immune>0)f.immune=Math.max(0,f.immune-dt);
   f.hpDisp=lerp(f.hpDisp,f.hp,clamp(dt*4,0,1));f.stamina=Math.min(100,f.stamina+26*dt);
   if(ps.t<=0)puppetFinish(f,false);
 }
@@ -6250,7 +6265,7 @@ function updateFighterBody(f,dt){
   if(f.jumpBuf>0)f.jumpBuf=Math.max(0,f.jumpBuf-dt);
   if(f.cdMsgT>0)f.cdMsgT=Math.max(0,f.cdMsgT-dt);
   if(f.invuln>0)f.invuln=Math.max(0,f.invuln-dt);
-  if(f.immune>0)f.immune=Math.max(0,f.immune-dt);
+  if(f.immune>0&&!puppetSharesCleanse(f))f.immune=Math.max(0,f.immune-dt);
   if(f.saT>0)f.saT=Math.max(0,f.saT-dt);
   if(f.c.id==='shi'){
     updateShiLink(f,dt);
@@ -6464,7 +6479,11 @@ function updateFighterBody(f,dt){
       g:-20,life:rnd(.16,.28),size:rnd(1.5,2.8),color:'#ffe6a1',type:'spark'});
   }
   syncStageCooldown(f);
-  for(var ck in f.cd)if(f.cd[ck]>0)f.cd[ck]=Math.max(0,f.cd[ck]-dt);
+  for(var ck in f.cd){
+    /* 出战傀儡的 L 指向本体，并已在 updatePuppetMaster 中结算，不能再扣第二次。 */
+    if(ck==='l'&&puppetSharesCleanse(f))continue;
+    if(f.cd[ck]>0)f.cd[ck]=Math.max(0,f.cd[ck]-dt);
+  }
   f.stamina=Math.min(100,f.stamina+(f.state==='guard'?5:26)*dt);
   f.hpDisp=lerp(f.hpDisp,f.hp,clamp(dt*4,0,1));
 
@@ -11832,7 +11851,7 @@ function drawHelp(){
    ['击飞 → 倒地','倒地 1.25 秒无敌；起身 0.32 秒无敌，期间可按左右翻滚，避免被连续压制'],
    ['技能冷却','技能不耗资源、彼此独立；分段技能在段数用尽或超时后冷却，命中刷新等特殊规则见角色介绍'],
    ['岳的护盾','U/O 满蓄命中未防御目标时，按已损失生命 20% 凝盾，持续 10 秒、上限最大生命 45%；有盾期间霸体'],
-   ['L 解控','全员通用（CD 20s）：脱控并获得 2 秒霸体，清除腐蚀、灼烧、霜印与吸血链；近身反震，任意距离破防并锁防 3 秒'],
+   ['L 解控','全员通用（CD 20s）：脱控并获得 2 秒霸体，清除腐蚀、灼烧、霜印与吸血链；近身反震，任意距离破防并锁防 3 秒；偶与出战傀儡共享冷却及剩余免控时间'],
    ['岳 · 天衡','U 抬空后坠地并眩晕；I 防御时也能拉动但不破防；O 震击全场地面，跳起可躲；U/O 满蓄命中可凝盾'],
    ['凛 · 镜霜','U 冰雨封位；I 镜像同步攻击 10 秒，换位斩击后消散；O 破防冰封 1.6 秒，冰封期间受伤 +30%'],
    ['夜 · 逆雷','U 0.8 秒内免疫下一击并双倍奉还，防御或霸体免晕；I 正面瞬闪突刺；O 二段瞬移雷爆并重置普攻'],

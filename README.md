@@ -24,11 +24,19 @@
 
 ![角色选择界面](docs/screenshots/character-select.png)
 
-### 实机战斗
+### 角色技能演出
 
-| 烈 · 炽斗拳台 | 偶 · 启偶移魂 |
+每名角色选一个代表性技能，以下均为游戏内实机画面。
+
+| 岳 · 崩岳·地鸣 | 凛 · 霜天·棱雨 |
 | --- | --- |
-| ![烈在拳台中发动勾拳连击](docs/screenshots/battle-arena.png) | ![偶掷出傀儡复制炎的外观与招式](docs/screenshots/battle-puppet.png) |
+| ![岳发动崩岳·地鸣](docs/screenshots/skill-yue.png) | ![凛发动霜天·棱雨](docs/screenshots/skill-lin.png) |
+| **夜 · 回旋·雷刃** | **炎 · 白月·四闪** |
+| ![夜掷出回旋雷刃](docs/screenshots/skill-ye.png) | ![炎发动白月·四闪](docs/screenshots/skill-yan.png) |
+| **蚀 · 蚀心·血契** | **硝 · 终线·重狙** |
+| ![蚀以蚀心·血契连接对手](docs/screenshots/skill-shi.png) | ![硝以终线·重狙命中对手](docs/screenshots/skill-xiao.png) |
+| **烈 · 领域·炽斗拳台** | **偶 · 启偶·移魂** |
+| ![烈在炽斗拳台中出拳](docs/screenshots/skill-lie.png) | ![偶掷出复制炎的傀儡](docs/screenshots/skill-ou.png) |
 
 ## 角色阵容
 

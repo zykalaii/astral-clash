@@ -1127,7 +1127,7 @@ var YAN={id:'yan',name:'炎',title:'白 烬',el:'火',color:'#ff8a3d',color2:'#f
    i:{name:'流焰·回焚',cd:9.5,startup:.16,recovery:.30,
      desc:'向前劈出缓慢焰气，每 0.25 秒造成 5 基础伤害。焰气仍在场时再按 I，会反向高速爆冲并逐渐提速至 1500/s，伤害提高至 1.6 倍，同时重置普攻段数与连段递减'},
    o:{name:'焚身·业火',cd:20.0,startup:.10,recovery:.26,
-     desc:'点燃火刀 10 秒：每段普攻变为三刀且整轮总伤害提高至 1.5 倍，移速提高至 1.5 倍。命中或被防御都会挂上 3 秒灼烧印记，持续掉血并周期性造成受击'},
+     desc:'点燃火刀 10 秒：每段普攻变为三刀且整轮总伤害提高至 1.5 倍，移速提高至 1.5 倍。命中或被防御都会挂上 3 秒灼烧印记，每 0.5 秒持续掉血；只扣血，不进入受击、不打断动作'},
    l:COMMON_L}};
 /* ------------------------------------------------------------------
    蚀 · 双爪 · 腐蚀体系
@@ -1250,7 +1250,7 @@ var OU={id:'ou',name:'偶',title:'悬 丝',el:'偶',color:'#c78cff',color2:'#ffe
    i:{name:'牵偶·往复',cd:7.5,startup:0,recovery:.28,
      desc:'仅本体可用。抛出木偶造成 10 基础伤害，贴住目标缠线后猛然收束，把目标强行拖拽到身前；防御和霸体也会被拖动，但防御不失守、霸体不进入受击。傀儡激活期间改用所复制角色的 I'},
    o:{name:'三闪·断界',cd:13.5,startup:.06,recovery:.18,
-     desc:'本体操丝的三段闪现攻击，段间可自由移动与普攻。每段可用方向键调整方向，路径造成 4 基础伤害并留下丝线；每次合并只比较当前两段线的四个端点，选取距离最远的两点形成新直线，天地间也会连成真实斜线。第三闪的左右方向决定最终主线朝向与正背防御；随后 1.12 秒内，整根最长丝线持续结算 9 跳、每跳 3 基础伤害，线上任意位置从第一跳到最后一跳都会受击。面向丝线来袭方向可防御，背对则会被背击；离开线域会断伤，重新入线会继续受击。每段接续窗口 4 秒，成功接续会重新计时；傀儡激活时改用所复制角色的 O'},
+     desc:'本体操丝的三段闪现攻击，段间可自由移动与普攻。每段可用方向键调整方向，路径造成 4 基础伤害并留下丝线；每次合并只比较当前两段线的四个端点，选取距离最远的两点形成新直线，天地间也会连成真实斜线。第三闪的左右方向决定最终主线朝向与正背防御；随后 1.12 秒内，整根最长丝线持续结算 9 跳、每跳 3 基础伤害，线上任意位置从第一跳到最后一跳都会受击。面向丝线来袭方向可防御，背对则会被背击；离开线域会断伤，重新入线会继续受击。受击不会清掉已留下的丝线。每段接续窗口 4 秒，成功接续会重新计时；傀儡激活时改用所复制角色的 O'},
    l:COMMON_L}};
 var PUPPET_DURATION=10,PUPPET_HP=300,PUPPET_DMG_SCALE=.35,OU_DASH_WINDOW=4.0;
 var CHARS=[YUE,LIN,YE,YAN,SHI,XIAO,LIE,OU];
@@ -1820,7 +1820,7 @@ function breakFree(f){
      连对手挂在自己身上的吸血链也一并掐断。
      解控只有这一个作用，就该做得干净 —— 留一层毒没清等于没解。 */
   f.rot=0;f.rotAcc=0;f.rotTick=0;
-  f.burnMT=0;f.burnMTick=0;f.burnMN=0;
+  f.burnMT=0;f.burnMTick=0;
   f.markT=0;f.guardLockT=0;
   if(f.state==='frozen'){f.state='idle';f.stateT=0;}
   if(o&&o.shiLink&&o.shiLink.target===f){
@@ -2392,6 +2392,12 @@ function onGroundNow(o){
 function yueShield(att,dmg){
   if(!att||!att._slamFull||!(dmg>0))return;
   var lostHp=Math.max(0,att.maxHp-att.hp);
+  /* 偶复制岳时，人偶一召唤就是满血：按「已损失生命」算永远是 0，U/O
+     满蓄命中也不会出盾。人偶取「已损失生命」与「这一击名义伤害」的较大值
+     （除以自身 35% 倍率还原成岳的原始伤害）：满血第一下也能攒出与招式
+     威力相称的盾，已经掉血时仍沿用原公式，不会双重叠加。
+     岳本体完全不动。 */
+  if(att.isPuppet)lostHp=Math.max(lostHp,dmg/Math.max(.01,attackScale(att)));
   var gain=Math.round(lostHp*.2);
   if(gain<=0)return;
   att.shield=Math.min(att.maxHp*.45,att.shield+gain);
@@ -3133,7 +3139,7 @@ function puppetActivate(master){
   master.state='idle';master.stateT=0;master.cast=null;master.move=null;master.vx=0;master.vy=0;
   master.bufKey=null;master.bufT=0;master.rot=0;master.rotAcc=0;master.rotTick=0;master.rotSrc=null;
   master.burnT=0;master.burnDps=0;master.burnAcc=0;master.burnSrc=null;
-  master.burnMT=0;master.burnMTick=0;master.burnMN=0;master.burnMSrc=null;
+  master.burnMT=0;master.burnMTick=0;master.burnMSrc=null;
   master.markT=0;master.shiLink=null;master.delay=[];master.stunT=0;master.hurtT=0;
   for(var i=0;i<24;i++){
     var a=i*Math.PI*2/24;
@@ -5710,9 +5716,9 @@ function applyHit(att,def,m,hx,hy){
     }
   }
   /* 炎 · 业火印记：命中就点着，被防御也照点（这是业火最不讲理的一点，
-     所以它只持续 3 秒、每跳只有 3 点，靠「压血线」而不是秒人）。 */
+     所以它只持续 3 秒、每 0.5 秒 8 点，靠「压血线」而不是秒人）。 */
   if(att.igniteT>0&&def.hp>0){
-    def.burnMT=3.0;def.burnMSrc=att;def.burnMScale=attackScale(att);def.burnMTick=.5;def.burnMN=0;
+    def.burnMT=3.0;def.burnMSrc=att;def.burnMScale=attackScale(att);def.burnMTick=.5;
     burnMarkFx(def.x,def.y-72);
     /* 火刀命中 = 红雷在对手「身上」直接炸开。
        不能用 boltFx —— 那是「从天劈到落点」的通屏原语，会竖一根几十层楼高的光柱，
@@ -5813,7 +5819,8 @@ function applyHit(att,def,m,hx,hy){
     def.boxerChain=0;def.boxerChainWindow=0;
     if(interruptedBoxerI)def.cd.i=Math.max(def.cd.i,def.c.skills.i.cd);
   }
-  if(def.ouO){def.ouO=null;def.stagePending.o=true;armStageCooldown(def,'o');}
+  /* 偶的三闪丝线不因受击而消失：ouO / lines 保留，受击只打断 cast / 普攻。
+     线段和连裁只由自己的时长、打完三段或 KO 收掉，避免辛苦织好的线被一拳清场。 */
   releaseInterruptedSkill(def);
   def.state='hitstun';def.stateT=0;def.slide=0;def.cast=null;def.stunT=0;
   def.bufKey=null;def.bufT=0;def.jumpBuf=0;def.swapBuf=0;  /* 打断施法、丢弃残留输入，避免恢复后冒出旧指令 */
@@ -6367,8 +6374,8 @@ function updateFighterBody(f,dt){
       }
     }
   }
-  /* 炎 · 灼烧印记：每 0.5 秒跳一次血，其中每两次（=每秒）附带一次受击。
-     「每秒两次掉血、每秒一次受击」就是靠 burnMN 的奇偶分出来的。 */
+  /* 炎 · 灼烧印记：每 0.5 秒跳一次血。
+     只扣血，不进入受击 / 不打断动作 —— 灼烧是持续伤害，不是每秒一次的白嫖硬直。 */
   /* 脚下红圈整组移除：既不再挂在被灼烧者身上，也不挂在开 O 的炎身上。
      灼烧的视觉只保留「身上冒火苗」，地面不再有环。 */
   if(f.burnMT>0&&f.hp>0&&f.state!=='ko'){
@@ -6383,14 +6390,11 @@ function updateFighterBody(f,dt){
     if(f.burnMTick<=0){
       f.burnMTick+=.5;
       var bDmg=8*(f.burnMScale||1);
-      f.hp=Math.max(0,f.hp-bDmg);f.flash=Math.max(f.flash,.45);
+      /* 只落血：不给 hitstun、不切状态、不打断 cast / 普攻 / 防御。
+         火焰粒子、伤害数字保留，作为「正在被灼烧」的持续反馈。 */
+      f.hp=Math.max(0,f.hp-bDmg);
       burnTickFx(f.x,f.y-70);
       addText(f.x+rnd(-12,12),f.y-156,String(bDmg),'#ff8a3d',19);
-      f.burnMN=(f.burnMN||0)+1;
-      if(f.burnMN%2===1&&!hasSuperArmor(f)&&f.state!=='frozen'&&f.state!=='downed'&&f.state!=='getup'){
-        f.state='hitstun';f.stateT=0;f.hurtT=.22;
-        releaseInterruptedSkill(f);f.cast=null;f.move=null;f.bufKey=null;f.bufT=0;f.moveHitCount=0;
-      }
       if(f.hp<=0&&f.burnMSrc)KO(f,f.burnMSrc);
     }
   }
@@ -7563,7 +7567,7 @@ function spawnBoomerang(f){
   /* speed：去程与回程共用的固定速度（匀速，不加速也不减速） */
   var b={owner:f.side,src:f,x:f.x+dir*50,y:f.y-96,vx:dir*SPD,dir:dir,speed:SPD,
     baseY:f.y-96,phase:'out',t:0,life:7.5,r:28,spin:0,hit:false,active:true,
-    color:col,color2:col2,trail:[],edge:dir>0?W-112:112};
+    color:col,color2:col2,trail:[],edge:dir>0?W-112:112,startX:f.x};
   boomerangs.push(b);f.anchor=b;
   slashFx(f.x+dir*52,f.y-95,88,-1.3,1.3,col,10,.22);
   fieldFx(f.x,GROUND-2,124,col,col2,.38);
@@ -7632,6 +7636,11 @@ function updateBoomerangs(dt){
           name:'回旋·雷刃',color:b.color,color2:b.color2}
         :{dmg:6,kb:150,hitstun:.3,hitstop:.06,shake:3.5,idx:1,
           name:'雷刃',color:b.color,color2:b.color2};
+      /* 防御方向看「这一趟刃从哪里来」，不看夜本体站在哪，也不用刃的瞬时 x：
+         去程始终用出手点判正面（面对夜就能挡），回程始终用折返边判背面。
+         否则刃越过目标中心的那一帧，同一趟去程会突然从「被挡」变成
+         「背击」，抬盾的人连反应都没有。 */
+      mm.sourceX=onBack?b.edge:(b.startX!==undefined?b.startX:(b.src?b.src.x:b.x));
       applyHit(own,o,mm,b.x,b.y);
       burst(b.x,b.y,b.color2,onBack?18:14,onBack?440:380);
       boltFx(b.x,b.y,b.color2,b.color,onBack?.78:.5,.26);
@@ -9412,26 +9421,39 @@ function puppetThread(x1,y1,x2,y2,c,alpha,phase){
     iy=(1-q)*(1-q)*y1+2*(1-q)*q*cy+q*q*y2;
   g.beginPath();g.arc(ix,iy,1.8,0,Math.PI*2);g.fill();g.restore();
 }
+var OU_SIGIL_RINGS=[[1.055,.045,8],[1.02,.08,4.5],[1,.88,2.2]];
+var OU_SIGIL_STARS=[[1.06,.06,3.5],[1,.92,1.15]];
 function drawOuSigilFx(fx){
   var q=clamp(1-fx.life/fx.max,0,1),e=1-Math.pow(1-q,3);
   var fade=clamp(fx.life/(fx.max*.46),0,1)*(fx.mirrorFx?.58:1),r=fx.radius*(.56+.44*e);
   g.save();g.translate(fx.x,fx.y);g.rotate(fx.rot+q*.48);g.globalCompositeOperation='lighter';
-  g.lineJoin='round';g.lineCap='round';g.shadowColor=fx.color;g.shadowBlur=13;
-  /* 八角操偶符印，不是圆环也不是白椭圆；内外两层反向收束。 */
-  g.globalAlpha=fade*.88;g.strokeStyle=fx.color;g.lineWidth=2.2;
-  g.beginPath();
-  for(var i=0;i<16;i++){
-    var a=i*Math.PI/8-Math.PI/2,rr=i%2?r:r*.73;
-    if(i===0)g.moveTo(Math.cos(a)*rr,Math.sin(a)*rr);else g.lineTo(Math.cos(a)*rr,Math.sin(a)*rr);
+  g.lineJoin='round';g.lineCap='round';g.shadowBlur=0;
+  /* 每个命中都会生成符印；原版靠 shadowBlur=13/5/12 出光晕，连段时
+     每帧多枚符印各跑几条高斯模糊，是偶 J/O 连段掉帧的主因。
+     这里改成 3 层加宽描边 + 1 层白芯放大：形状、旋转、收束节奏不变，
+     只把每帧的原生模糊换成常数级路径，观感仍是发光符印。 */
+  for(var li=0;li<OU_SIGIL_RINGS.length;li++){
+    var ly=OU_SIGIL_RINGS[li];
+    g.globalAlpha=fade*ly[1];g.strokeStyle=fx.color;g.lineWidth=ly[2];
+    g.beginPath();
+    for(var i=0;i<16;i++){
+      var a=i*Math.PI/8-Math.PI/2,rr=(i%2?r:r*.73)*ly[0];
+      if(i===0)g.moveTo(Math.cos(a)*rr,Math.sin(a)*rr);else g.lineTo(Math.cos(a)*rr,Math.sin(a)*rr);
+    }
+    g.closePath();g.stroke();
   }
-  g.closePath();g.stroke();
-  g.shadowBlur=5;g.strokeStyle=fx.color2;g.lineWidth=1.15;g.globalAlpha=fade*.92;
-  g.save();g.rotate(-q*1.1);g.beginPath();
-  for(var j=0;j<8;j++){
-    var b=j*Math.PI/4-Math.PI/2,br=j%2?r*.56:r*.39;
-    if(j===0)g.moveTo(Math.cos(b)*br,Math.sin(b)*br);else g.lineTo(Math.cos(b)*br,Math.sin(b)*br);
+  g.save();g.rotate(-q*1.1);
+  for(var si=0;si<OU_SIGIL_STARS.length;si++){
+    var sl=OU_SIGIL_STARS[si];
+    g.globalAlpha=fade*sl[1];g.strokeStyle=fx.color2;g.lineWidth=sl[2];
+    g.beginPath();
+    for(var j=0;j<8;j++){
+      var b=j*Math.PI/4-Math.PI/2,br=(j%2?r*.56:r*.39)*sl[0];
+      if(j===0)g.moveTo(Math.cos(b)*br,Math.sin(b)*br);else g.lineTo(Math.cos(b)*br,Math.sin(b)*br);
+    }
+    g.closePath();g.stroke();
   }
-  g.closePath();g.stroke();g.restore();
+  g.restore();
   /* 四角丝结与朝内缝合的短刻度，让命中点像被魔法丝线瞬间缝住。 */
   for(var k=0;k<4;k++){
     var a0=k*Math.PI/2+q*.35,ca=Math.cos(a0),sa=Math.sin(a0);
@@ -9441,7 +9463,12 @@ function drawOuSigilFx(fx){
     g.fillStyle=k%2?fx.color2:'#ffffff';g.globalAlpha=fade*.82;
     g.beginPath();g.moveTo(0,-4);g.lineTo(3,0);g.lineTo(0,4);g.lineTo(-3,0);g.closePath();g.fill();g.restore();
   }
-  g.shadowBlur=12;g.globalAlpha=fade;g.fillStyle='#ffffff';
+  /* 白芯的柔光用放大的同形状垫底，代替原来的 shadowBlur=12。 */
+  g.globalAlpha=fade*.12;g.fillStyle='#ffffff';g.save();g.scale(1.30,1.30);
+  g.beginPath();g.moveTo(0,-r*.19);g.lineTo(r*.065,-r*.055);g.lineTo(r*.20,0);
+  g.lineTo(r*.065,r*.055);g.lineTo(0,r*.19);g.lineTo(-r*.065,r*.055);
+  g.lineTo(-r*.20,0);g.lineTo(-r*.065,-r*.055);g.closePath();g.fill();g.restore();
+  g.globalAlpha=fade;
   g.beginPath();g.moveTo(0,-r*.19);g.lineTo(r*.065,-r*.055);g.lineTo(r*.20,0);
   g.lineTo(r*.065,r*.055);g.lineTo(0,r*.19);g.lineTo(-r*.065,r*.055);
   g.lineTo(-r*.20,0);g.lineTo(-r*.065,-r*.055);g.closePath();g.fill();
@@ -9449,18 +9476,18 @@ function drawOuSigilFx(fx){
 }
 function drawOuDashThread(f,line,dim,hot,index){
   var pulse=.72+.28*Math.sin(game.time*8+index*1.7),fade=hot?1:.74;
-  g.save();g.lineCap='round';g.globalCompositeOperation='lighter';
+  g.save();g.lineCap='round';g.globalCompositeOperation='lighter';g.shadowBlur=0;
   g.globalAlpha=dim*(hot?.18:.075)*pulse;g.strokeStyle=f.c.color;g.lineWidth=hot?18:10;
-  g.shadowColor=f.c.color;g.shadowBlur=hot?20:9;
+  /* 宽底光本身已经承担「发光」，不再为整条线跑 20px 原生模糊。 */
   g.beginPath();g.moveTo(line.x1,line.y1);g.lineTo(line.x2,line.y2);g.stroke();
-  g.shadowBlur=0;g.globalAlpha=dim*.82*fade;g.strokeStyle=hot?'#fff8e7':f.c.color2;
+  g.globalAlpha=dim*.82*fade;g.strokeStyle=hot?'#fff8e7':f.c.color2;
   g.lineWidth=hot?2.4:1.35;g.beginPath();g.moveTo(line.x1,line.y1);g.lineTo(line.x2,line.y2);g.stroke();
   g.globalAlpha=dim*.48;g.strokeStyle=f.c.color;g.lineWidth=4.2;
   g.setLineDash([3,15]);g.lineDashOffset=-game.time*90-index*5;
   g.beginPath();g.moveTo(line.x1,line.y1);g.lineTo(line.x2,line.y2);g.stroke();g.setLineDash([]);
   /* 一颗白亮丝芯持续沿轨迹巡行，让待机中的线也有拉力与方向。 */
   var travel=(game.time*1.8+index*.27)%1,px=lerp(line.x1,line.x2,travel),py=lerp(line.y1,line.y2,travel);
-  g.globalAlpha=dim*(hot?1:.72);g.fillStyle='#ffffff';g.shadowColor=f.c.color2;g.shadowBlur=10;
+  g.globalAlpha=dim*(hot?1:.72);g.fillStyle='#ffffff';
   g.beginPath();g.arc(px,py,hot?3.2:2,0,Math.PI*2);g.fill();g.restore();
 }
 function drawOuDash(f){
@@ -9506,6 +9533,29 @@ function drawOuDash(f){
     g.restore();
   }
   g.restore();
+}
+/* 本体到出战傀儡的三根丝线：站立时仍是原来的肩/头锚点；
+   倒地 / 起身 / 击飞 / KO 时按当前姿态把锚点转到真实身体上，线不会
+   悬在“站起来时的高度”。正常姿态不做任何改动，避免影响平时手感。 */
+function puppetLinkPoint(p,j){
+  if(p.state!=='downed'&&p.state!=='getup'&&p.state!=='ko'&&p.state!=='flying')
+    return {x:p.x-12+j*12,y:p.y-126+j*24};
+  var pose=poseOf(p),lx,ly;
+  if(p.state==='downed'||p.state==='ko'){
+    lx=-10+j*10;ly=-104+j*14;
+  }else if(p.state==='getup'){
+    var q=clamp(p.stateT/.32,0,1);
+    lx=lerp(-10+j*10,-12+j*12,q);
+    ly=lerp(-104+j*14,-126+j*24,q);
+  }else{
+    lx=-12+j*12;ly=-126+j*24;
+  }
+  var bob=pose.bob||0,crouch=pose.crouch||0;
+  var rot=pose.bodyRot!==0?pose.bodyRot:(pose.lean||0)*.55;
+  var relY=ly+60-bob;
+  var rx=lx*Math.cos(rot)-relY*Math.sin(rot);
+  var ry=lx*Math.sin(rot)+relY*Math.cos(rot);
+  return {x:p.x+p.facing*rx,y:p.y+ry-(60-bob)-crouch};
 }
 function drawPuppetSystems(){
   g.save();
@@ -9600,7 +9650,10 @@ function drawPuppetSystems(){
   for(var s=0;s<fighters.length;s++){
     var m=fighters[s];if(!m||m.c.id!=='ou'||!m.puppet||!m.puppet.active)continue;
     var p=m.puppet.entity;if(!p)continue;
-    for(var j=0;j<3;j++)puppetThread(m.x,m.y-112+j*9,p.x-12+j*12,p.y-126+j*24,m.c,.34+j*.10,j+s*3);
+    for(var j=0;j<3;j++){
+      var lp=puppetLinkPoint(p,j);
+      puppetThread(m.x,m.y-112+j*9,lp.x,lp.y,m.c,.34+j*.10,j+s*3);
+    }
 
   }
   g.restore();
@@ -11975,10 +12028,25 @@ function puppetHud(f,x,y,flip){
   var ps=f.puppet,p=ps.entity;if(!p)return;
   var w=248,bx=flip?x-w:x,hp=clamp(p.hp/p.maxHp,0,1);
   g.save();g.textAlign=flip?'right':'left';g.font='800 10px system-ui';g.fillStyle='#cbb2ed';
-  g.fillText('傀儡 '+Math.ceil(p.hp)+' / '+p.maxHp+'  ·  '+ps.t.toFixed(1)+' 秒',x,y-6);
+  /* 护盾值直接写在傀儡栏上：人偶复制岳的 U/O 攒到盾时，血条右侧会多出
+     一段灰白，数值也同步显示，不用再靠人偶身上的光圈猜。 */
+  var shTxt=p.shield>0?'  ·  盾 '+Math.ceil(p.shield):'';
+  g.fillText('傀儡 '+Math.ceil(p.hp)+' / '+p.maxHp+shTxt+'  ·  '+ps.t.toFixed(1)+' 秒',x,y-6);
   rrect(bx,y,w,7,3.5);g.fillStyle='rgba(8,10,22,.82)';g.fill();
   var fw=Math.max(0,w*hp),fx=flip?bx+w-fw:bx;
   if(fw>0){rrect(fx,y,fw,7,3.5);g.fillStyle=hp<.3?'#ff9a9a':'#b98aef';g.fill();}
+  if(p.shield>0){
+    /* 与主血条同一套排法：灰段只占已经掉掉的那一截，从当前血末端往里长。 */
+    var sw=Math.min(Math.max(0,w-fw),w*clamp(p.shield/p.maxHp,0,1));
+    if(sw>.5){
+      /* HP 末端的外侧：左侧栏向右长，右侧栏向左长，与 hpBar 的排法一致。 */
+      var sx=flip?fx-sw:fx+fw;
+      g.fillStyle='rgba(190,198,214,'+(.52+(p.shieldFlash||0)*.3)+')';
+      g.fillRect(sx,y+1,sw,5);
+      g.fillStyle='rgba(236,242,252,.9)';
+      g.fillRect(flip?sx:sx+sw-1.5,y+1,1.5,5);
+    }
+  }
   g.restore();
 }
 function drawBgmToggle(){
@@ -12330,7 +12398,9 @@ function loop(ts){
       REF_MS=Math.min(FRAME_MS,snapRef(sorted[(sorted.length/2)|0]));
     }
     _fpsAcc+=rawDt;_fpsN++;
-    if(_fpsAcc>=.5){FPS=Math.round(_fpsN/_fpsAcc);_fpsAcc=0;_fpsN=0;}
+    /* 0.5 秒窗口会连首帧一起计数，稳定 100 帧时读数偶尔会到 101/102。
+       目标帧率是硬上限，显示值也按上限封顶，不再出现「102 / 100 FPS」。 */
+    if(_fpsAcc>=.5){FPS=Math.min(FPS_CAP,Math.round(_fpsN/_fpsAcc));_fpsAcc=0;_fpsN=0;}
   }
   /* 始终保留完整粒子、柔光和阴影，不按帧率自动削减视觉。 */
   if(freezeT>0)freezeT=Math.max(0,freezeT-real);

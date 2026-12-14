@@ -1246,7 +1246,7 @@ var OU={id:'ou',name:'偶',title:'悬 丝',el:'偶',color:'#c78cff',color2:'#ffe
   ],
   skills:{
    u:{name:'启偶·移魂',cd:12.0,startup:.22,recovery:.32,
-     desc:'按键立即把傀儡猛掷出去：飞行撞击造成 12 基础伤害，落地踩击再造成 8 基础范围伤害。傀儡完整复制对手外观、普攻与 U/I/O，攻击为原版的 35%，持续 10 秒、拥有 300 独立生命，期间本体不可被选中且免疫伤害，不能主动收回。结束或被击毁时丝芯穿回，路径造成 8 基础伤害；完整回收入体后才开始 12 秒冷却。对手也是偶时，镜像禁用 U/I'},
+     desc:'按键立即把傀儡猛掷出去：飞行撞击造成 12 基础伤害，落地踩击再造成 8 基础范围伤害。傀儡完整复制对手外观、普攻与 U/I/O，攻击为原版的 35%，持续 10 秒、拥有 300 独立生命，期间本体不可被选中且免疫伤害，不能主动收回。结束或被击毁时丝芯穿回，路径造成 8 基础伤害；丝芯回体时本体小爆发造成 6 基础范围伤害；完整回收入体后才开始 12 秒冷却。对手也是偶时，镜像禁用 U/I'},
    i:{name:'牵偶·往复',cd:7.5,startup:0,recovery:.28,
      desc:'仅本体可用。抛出木偶造成 10 基础伤害，贴住目标缠线后猛然收束，把目标强行拖拽到身前；防御和霸体也会被拖动，但防御不失守、霸体不进入受击。傀儡激活期间改用所复制角色的 I'},
    o:{name:'三闪·断界',cd:13.5,startup:.06,recovery:.18,
@@ -3273,6 +3273,24 @@ function puppetRecallStrike(r){
   freezeT=Math.max(freezeT,.025);shake=Math.max(shake,4);
   sfx('swingHeavy',.66);
 }
+function puppetReturnBurst(f){
+  var o=other(f),x=f.x,y=f.y-100;
+  /* 时间到与被击毁共用同一次回体爆发：只结算一个 applyHit，不与回收路径共用判定。 */
+  ringFx(x,y,f.c.color2,88,.14,4,.70);
+  ringFx(x,y,f.c.color,152,.24,5,.64);
+  novaFx(x,y,f.c.color,f.c.color2,82,.24);
+  for(var j=0;j<14;j++){
+    var a=j*Math.PI*2/14,sp=rnd(120,270);
+    P({x:x,y:y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,g:140,drag:1.6,
+      life:rnd(.14,.30),size:rnd(1.5,3.4),color:j%3===0?'#ffffff':(j%2?f.c.color:f.c.color2),type:'streak'});
+  }
+  if(o&&o.state!=='ko'&&Math.hypot(o.x-x,(o.y-100)-y)<=150){
+    applyHit(f,o,{dmg:6,kb:150,hitstun:.28,hitstop:.05,shake:6,idx:1,
+      name:'归偶·回响',color:f.c.color,color2:f.c.color2,noHitFlash:true},o.x,o.y-100);
+  }
+  sfx('parry',.62);sfx('boom',.34);tone(145,.10,'triangle',.045,72);
+  shake=Math.max(shake,5);
+}
 function updatePuppetRecalls(dt){
   for(var i=puppetRecalls.length-1;i>=0;i--){
     var r=puppetRecalls[i],f=r.owner;
@@ -3292,10 +3310,7 @@ function updatePuppetRecalls(dt){
       }
     }
     if(q>=1){
-      ringFx(f.x,f.y-100,f.c.color2,88,.14,4,.70);
-      for(var j=0;j<10;j++)P({x:f.x,y:f.y-rnd(72,132),vx:rnd(-210,210),vy:rnd(-130,90),
-        g:140,drag:1.6,life:rnd(.10,.23),size:rnd(1.4,3.2),color:j%2?f.c.color:f.c.color2,type:'streak'});
-      sfx('parry',.62);tone(145,.10,'triangle',.045,72);shake=Math.max(shake,4);
+      puppetReturnBurst(f);
       f.puppetReturning=null;puppetRecalls.splice(i,1);
       /* 与背饰恢复同一帧开始计时：飞行、持续和回收期间 cd.u 始终为 0。 */
       armStageCooldown(f,'u');
@@ -9311,13 +9326,31 @@ function drawOuGuideRing(c,x,y,ang){
   g.strokeStyle=c.color;g.lineWidth=1;g.beginPath();g.moveTo(6,-5);g.quadraticCurveTo(19,-17,29,-8);g.stroke();
   g.restore();
 }
-function drawOuMiniPuppet(c,x,y,rot,scale,alpha){
+function paintOuMiniPuppetRaw(c,x,y,rot,scale,alpha){
   var a=alpha===undefined?1:alpha;
   g.save();g.translate(x,y);g.rotate(rot||0);g.scale(scale||.36,scale||.36);
   /* 每层显式继承透明度，避免内部部件把双偶镜像重新画回全亮。 */
   drawPuppetPiece(c,2,0,0,0,1,a);drawPuppetPiece(c,0,0,-52,0,1,a);
   drawPuppetPiece(c,1,-20,-4,.20,.9,a);drawPuppetPiece(c,3,0,46,0,.9,a);
   drawPuppetPiece(c,4,0,0,0,.48,a);g.restore();
+}
+/* 小木偶的造型与发光部件完全静态，但普攻每帧会绘制本体和多枚残像。
+   先把完整木偶按调色板缓存，再用同一透明度、旋转和缩放贴出；
+   残像数量与视觉不变，省去每枚残像数十次路径填充和原生阴影。 */
+var OU_MINI_SPRITES=Object.create(null);
+function ouMiniSprite(c){
+  var key=[c.color,c.color2,c.trim].join('|'),cached=OU_MINI_SPRITES[key];
+  if(cached)return cached;
+  var sprite=document.createElement('canvas');sprite.width=128;sprite.height=192;
+  var sg=sprite.getContext('2d');sg.imageSmoothingEnabled=true;
+  var prev=g;g=sg;
+  try{paintOuMiniPuppetRaw(c,64,96,0,1,1);}finally{g=prev;}
+  OU_MINI_SPRITES[key]=sprite;return sprite;
+}
+function drawOuMiniPuppet(c,x,y,rot,scale,alpha){
+  var a=alpha===undefined?1:alpha;
+  g.save();g.translate(x,y);g.rotate(rot||0);g.scale(scale||.36,scale||.36);
+  g.globalAlpha=a;g.drawImage(ouMiniSprite(c),-64,-96);g.restore();
 }
 function drawOuNormalAttack(f){
   if(!ouUsesThreadNormal(f)||f.state!=='attack'||!f.move)return;
@@ -9370,7 +9403,7 @@ function puppetThread(x1,y1,x2,y2,c,alpha,phase){
   var dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy)||1,nx=-dy/len,ny=dx/len;
   var bend=Math.sin(game.time*5+(phase||0))*Math.min(13,len*.035);
   var cx=(x1+x2)/2+nx*bend,cy=(y1+y2)/2+ny*bend;
-  g.save();g.lineCap='round';g.globalAlpha=(alpha||.5)*.55;g.strokeStyle='#090914';g.lineWidth=3.2;
+  g.save();g.shadowBlur=0;g.lineCap='round';g.globalAlpha=(alpha||.5)*.55;g.strokeStyle='#090914';g.lineWidth=3.2;
   g.beginPath();g.moveTo(x1,y1);g.quadraticCurveTo(cx,cy,x2,y2);g.stroke();
   g.globalCompositeOperation='lighter';g.globalAlpha=alpha||.5;g.strokeStyle=c.color;g.lineWidth=.9;
   g.beginPath();g.moveTo(x1,y1);g.quadraticCurveTo(cx,cy,x2,y2);g.stroke();
@@ -11983,6 +12016,18 @@ function drawHUD(){
         g.fillStyle=shieldTime<=3?'#ffd58a':'#a4ffcb';
         g.shadowColor='rgba(0,0,0,.9)';g.shadowBlur=6;
         g.fillText(shieldTime.toFixed(1)+' 秒',f.x,f.y-190);
+        g.shadowBlur=0;
+      }
+      /* 出战傀儡的剩余时间直接跟随傀儡头顶；眩晕标志出现时再向上错开。
+         使用与护盾秒数相同的轻量文字，不增加粒子或逐帧画布分配。 */
+      var puppetState=f.puppet&&f.puppet.active?f.puppet:null;
+      if(puppetState&&puppetState.entity){
+        var puppetEntity=puppetState.entity,puppetTime=Math.max(0,puppetState.t||0);
+        var puppetTimeY=puppetEntity.y-(puppetEntity.stunT>0?270:190);
+        g.font='900 14px system-ui';
+        g.fillStyle=puppetTime<=3?'#ffd58a':'#e8ccff';
+        g.shadowColor='rgba(0,0,0,.9)';g.shadowBlur=6;
+        g.fillText(puppetTime.toFixed(1)+' 秒',puppetEntity.x,puppetTimeY);
         g.shadowBlur=0;
       }
       if(f.state==='downed'){

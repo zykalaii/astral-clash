@@ -11415,24 +11415,25 @@ function fireMistSprite(color,r){
 var fireMistGL=(function(){
   try{
     var pc=document.createElement('canvas'),gl=pc.getContext('webgl2',{
-      alpha:true,antialias:true,premultipliedAlpha:true,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+      alpha:true,antialias:false,premultipliedAlpha:true,preserveDrawingBuffer:false,desynchronized:true,powerPreference:'high-performance'});
     if(!gl)return null;
     function shader(type,src){var sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);
       if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));return sh;}
     var vs=shader(gl.VERTEX_SHADER,'#version 300 es\n'+
       'in vec2 aQuad;in vec2 aCenter;in vec3 aParam;in vec3 aColor;'+
       'uniform vec2 uResolution;uniform float uScale;'+
-      'out vec2 vQuad;out float vSlot;out float vAlpha;'+
+      'out vec2 vQuad;out vec2 vAtlas;out float vAlpha;out float vMirror;'+
       'void main(){float r=aParam.x,a=aParam.y,c=cos(a),s=sin(a);'+
       'vec2 q=vec2(aQuad.x*r*.88,aQuad.y*r*1.75);'+
       'vec2 world=aCenter+vec2(q.x*c-q.y*s,q.x*s+q.y*c);vec2 px=world*uScale;'+
       'gl_Position=vec4(px.x/uResolution.x*2.-1.,1.-px.y/uResolution.y*2.,0.,1.);'+
-      'vQuad=aQuad;vSlot=aColor.x;vAlpha=aParam.z;}');
+      'vQuad=aQuad;vAtlas=vec2(mod(aColor.x,16.),floor(aColor.x/16.));vAlpha=aParam.z;vMirror=aColor.y;}');
     var fs=shader(gl.FRAGMENT_SHADER,'#version 300 es\n'+
-      'precision mediump float;in vec2 vQuad;in float vSlot;in float vAlpha;'+
+      'precision mediump float;in vec2 vQuad;in vec2 vAtlas;in float vAlpha;in float vMirror;'+
       'uniform sampler2D uTex;out vec4 outColor;'+
-      'void main(){vec2 uv=(vQuad+1.)*.5;vec4 tex=texture(uTex,vec2((vSlot+uv.x)/16.,uv.y));'+
-      'float a=tex.a*vAlpha;outColor=vec4(tex.rgb*a,a);}');
+      'void main(){vec2 uv=(vQuad+1.)*.5;vec4 tex=texture(uTex,(vAtlas+uv)/vec2(16.,4.));'+
+      'float a=tex.a*vAlpha;vec3 c=tex.rgb*a;vec3 tint=vec3(188.,166.,223.)/255.;'+
+      'vec3 mc=c*.1976+tint*a*.3224;outColor=vec4(mix(c,mc,vMirror),a*mix(1.,.52,vMirror));}');
     var prog=gl.createProgram();gl.attachShader(prog,vs);gl.attachShader(prog,fs);gl.linkProgram(prog);
     if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));
     gl.useProgram(prog);
@@ -11449,7 +11450,7 @@ var fireMistGL=(function(){
     gl.uniform2f(gl.getUniformLocation(prog,'uResolution'),W,H);
     var tex=gl.createTexture();gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,2048,256,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,2048,1024,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
@@ -11461,7 +11462,7 @@ var fireMistGL=(function(){
 })();
 function fireMistSlot(o,c){
   var v=o.colors[c];if(v!==undefined)return v;
-  if(o.nextSlot>=16){o.colors=Object.create(null);o.nextSlot=0;}
+  if(o.nextSlot>=64){o.colors=Object.create(null);o.nextSlot=0;}
   var slot=o.nextSlot++,r=70,sp=document.createElement('canvas');sp.width=128;sp.height=256;
   var sg=sp.getContext('2d',{alpha:true});sg.translate(64,128);
   var gr=sg.createRadialGradient(-r*.18,-r*.22,0,0,0,r*1.8);
@@ -11469,21 +11470,34 @@ function fireMistSlot(o,c){
   gr.addColorStop(.58,'rgba(238,45,15,.34)');gr.addColorStop(1,'rgba(112,4,10,0)');
   sg.fillStyle=gr;sg.beginPath();sg.ellipse(0,0,r*.88,r*1.75,0,0,Math.PI*2);sg.fill();
   var gl=o.gl;gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,o.tex);
-  gl.texSubImage2D(gl.TEXTURE_2D,0,slot*128,0,gl.RGBA,gl.UNSIGNED_BYTE,sp);
+  gl.texSubImage2D(gl.TEXTURE_2D,0,(slot%16)*128,Math.floor(slot/16)*256,gl.RGBA,gl.UNSIGNED_BYTE,sp);
   o.colors[c]=slot;return slot;
 }
+/* 所有柔焰色与镜像淡紫色在局外预上传。16 格旧图集会在第 17 种颜色出现时清空，
+   重连招中反复重建纹理；现在 16×4 共 64 格，完整色表只占 36 格。 */
+setTimeout(function(){
+  if(!fireMistGL)return;
+  var colors=['#ed2818','#ff8225','#ef2416','#ff7a22','#e92315','#ff7620',
+    '#d92216','#ff7a24','#ff8a28','#ed2416','#a90818','#ed2516','#ff7920',
+    '#c61615','#ffad3c','#a90817','#ff9b32','#a90918'];
+  for(var i=0;i<colors.length;i++){
+    fireMistSlot(fireMistGL,colors[i]);fireMistSlot(fireMistGL,mirrorFxColor(colors[i]));
+  }
+},120);
 function drawFireMistBatch(filter){
   var o=fireMistGL;if(!o)return false;
+  /* 普通与傀儡柔焰一次提交。镜像原来经过「source-atop 淡紫罩色 + .52 lighter 合成」，
+     片元中的 .1976 / .3224 / .52 正是同一组 premultiplied-alpha 公式，像素不减少、外观不变。 */
+  if(filter==='mirror')return true;
   var scale=(g===fxG||g===mirrorG)?FK:K,pw=Math.max(1,Math.round(W*scale)),ph=Math.max(1,Math.round(H*scale));
   if(o.cv.width!==pw||o.cv.height!==ph){o.cv.width=pw;o.cv.height=ph;}
   var n=0,d=o.data;
   for(var i=0;i<particles.length&&n<2048;i++){
     var p=particles[i];if(p.type!=='fireMist')continue;
-    if(filter==='normal'&&p.mirrorFx||filter==='mirror'&&!p.mirrorFx)continue;
     var a=p.life/p.max;if(a<=.02)continue;
     var rm=Math.max(2,p.size*(.68+(1-a)*.55)),slot=fireMistSlot(o,p.color),j=n*8;
     d[j]=p.x;d[j+1]=p.y;d[j+2]=rm;d[j+3]=Math.atan2(p.vy,p.vx)+Math.PI/2;d[j+4]=a*.58;
-    d[j+5]=slot;d[j+6]=0;d[j+7]=0;n++;
+    d[j+5]=slot;d[j+6]=p.mirrorFx?1:0;d[j+7]=0;n++;
   }
   if(!n)return true;
   var gl=o.gl;gl.viewport(0,0,pw,ph);gl.useProgram(o.prog);
@@ -11687,18 +11701,16 @@ function drawScreenFx(){
     else if(s.kind==='heatV'){
       /* 第四刀的屏幕反馈：只把四边压红，中心完全透明。
          全屏平涂会把血条糊掉，边缘渐晕才既有力又不挡信息。 */
-      var hv=g.createRadialGradient(W/2,H/2,H*.30,W/2,H/2,H*.82);
-      hv.addColorStop(0,'rgba(255,60,10,0)');
-      hv.addColorStop(1,'rgba(255,70,16,'+(a*.30)+')');
-      g.fillStyle=hv;g.fillRect(0,0,W,H);
+      var hv=gradOf('screen|heatV',function(){var q=g.createRadialGradient(W/2,H/2,H*.30,W/2,H/2,H*.82);
+        q.addColorStop(0,'rgba(255,60,10,0)');q.addColorStop(1,'rgba(255,70,16,.30)');return q;});
+      g.globalAlpha=a;g.fillStyle=hv;g.fillRect(0,0,W,H);
     }
     else if(s.kind==='frost'){
       /* 寒霜罩屏：四边结霜渐晕 + 斜向冰裂线，冷白而非暖色平涂 */
-      var fg2=g.createRadialGradient(W/2,H/2,H*.42,W/2,H/2,H*.95);
-      fg2.addColorStop(0,'rgba(255,255,255,0)');
-      fg2.addColorStop(.55,'rgba(150,232,255,'+(a*.16)+')');
-      fg2.addColorStop(1,'rgba(210,250,255,'+(a*.34)+')');
-      g.fillStyle=fg2;g.globalAlpha=1;g.fillRect(0,0,W,H);
+      var fg2=gradOf('screen|frost',function(){var q=g.createRadialGradient(W/2,H/2,H*.42,W/2,H/2,H*.95);
+        q.addColorStop(0,'rgba(255,255,255,0)');q.addColorStop(.55,'rgba(150,232,255,.16)');
+        q.addColorStop(1,'rgba(210,250,255,.34)');return q;});
+      g.fillStyle=fg2;g.globalAlpha=a;g.fillRect(0,0,W,H);
       g.globalCompositeOperation='lighter';g.globalAlpha=a*.28;
       g.strokeStyle='#dffbff';g.lineWidth=1.4;
       for(var fi2=0;fi2<8;fi2++){
@@ -11716,12 +11728,10 @@ function drawScreenFx(){
     else if(s.kind==='glow'){
       /* 顶部透明、贴地最亮；平方包络让它在触地那一帧就是最亮，然后收得干脆 */
       var ga=Math.max(0,a*a*(s.s===undefined?1:s.s)),gt=rgbTriple(s.color);
-      var gg=g.createLinearGradient(0,GROUND-210,0,GROUND+8);
-      gg.addColorStop(0,'rgba('+gt+',0)');
-      gg.addColorStop(.55,'rgba('+gt+','+(ga*.10).toFixed(3)+')');
-      gg.addColorStop(.86,'rgba('+gt+','+(ga*.26).toFixed(3)+')');
-      gg.addColorStop(1,'rgba('+gt+','+(ga*.34).toFixed(3)+')');
-      g.globalCompositeOperation='lighter';g.globalAlpha=1;
+      var gg=gradOf('screen|glow|'+gt,function(){var q=g.createLinearGradient(0,GROUND-210,0,GROUND+8);
+        q.addColorStop(0,'rgba('+gt+',0)');q.addColorStop(.55,'rgba('+gt+',.10)');
+        q.addColorStop(.86,'rgba('+gt+',.26)');q.addColorStop(1,'rgba('+gt+',.34)');return q;});
+      g.globalCompositeOperation='lighter';g.globalAlpha=Math.min(1,ga);
       g.fillStyle=gg;g.fillRect(0,GROUND-210,W,218);
       g.globalAlpha=Math.min(1,ga*.13);g.fillStyle=s.color;
       g.fillRect(0,GROUND+8,W,H-GROUND-8);

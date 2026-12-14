@@ -1712,6 +1712,8 @@ function cloneSwap(f){
   riftFx(oldX,hy,newX,'#4fd8ff','#e6fbff',.46);
   for(var ci2=0;ci2<7;ci2++)crystalFx(rnd(x1,x2),hy+rnd(-26,26),rnd(12,28),ci2%2?'#e6fbff':'#4fd8ff',rnd(.32,.5));
   var o=other(f);
+  /* 换位横扫不只看站在线上的人：炮台也在同一高度被这道镜线切到。 */
+  damageTurretsRect(f,x1,hy-70,x2-x1,140,14,false);
   if(o&&o.state!=='ko'&&o.state!=='downed'&&o.invuln<=0){
     var hr=hurtRect(o);
     if(hr.x<x2&&hr.x+hr.w>x1&&hr.y<hy+70&&hr.y+hr.h>hy-70){
@@ -2327,6 +2329,8 @@ function slamDown(f,ht){
   o.liftT=0;o.liftBy=null;
   o.invuln=0;o.guardT=0;o.counterT=0;o.frozenT=0;
   o.hp=Math.max(0,o.hp-dmg);o.flash=1;
+  /* 坠地范围同样砸到炮台：同一记落地冲击，炮台只是不吃眩晕。 */
+  damageTurretsCircle(f,o.x,GROUND-70,200,dmg,true);
   /* 满蓄 U 的盾：和 O 完全同一套算法（本次伤害 × 20%，封顶半条血） */
   yueShield(f,dmg);
   /* 演出：坠落光柱 → 锤头砸地 → 落地重压 → 岩刺掀翻地面 → 碎石四散 */
@@ -2531,6 +2535,8 @@ function yueSlam(f,pr){
       yueQuakeHit(f,o,qx,dmg,stun);
     }
   }
+  /* 崩岳·地鸣是整块地面的震击：炮台同样站在地上，无论对手是否跳起都吃这一震。 */
+  damageAllTurrets(f,dmg*attackScale(f),true);
   /* 屏幕层只表达「地震了一下」，绿色只留给地面：
      · invertFx 是 difference 全屏反相 —— 在夜空上会把深蓝翻成亮绿，
        这正是「整屏被绿色淹没、连 HUD 都读不清」的元凶，整招删掉；
@@ -2768,7 +2774,11 @@ function boxerComboUpdate(f,c,dt){
   }
 }
 function boxerMelee(f,cfg){
-  var o=other(f);if(!o||!overlap(hitboxRect(f,cfg),hurtRect(o)))return false;
+  var o=other(f);
+  var box=hitboxRect(f,cfg);
+  /* 拳头的判定框同样结算炮台：命中炮台不依赖是否同时打中对手。 */
+  damageTurretsRect(f,box.x,box.y,box.w,box.h,cfg.dmg,false);
+  if(!o||!overlap(box,hurtRect(o)))return false;
   var hit=applyHit(f,o,cfg,o.x,o.y-92);
   if(!cfg.hookOnly)punchFx(o.x,o.y-92,f.facing,cfg.fxSize||72,f.c.color,f.c.color2,cfg.fxLife||.22);
   if(hit){
@@ -2915,6 +2925,8 @@ function boxerDetonate(f){
   /* 第二下 O 与 I 一样重开普攻累计，但不碰 I 自己的段数。 */
   boxerResetNormal(f);
   var o=other(f),inside=boxerInside(o,r);
+  /* 拳台引爆是整片台内爆炸：台里的炮台同样吃这一下。 */
+  damageTurretsRect(f,r.left,GROUND-220,r.right-r.left,240,12,false);
   f.boxerArena=null;arenaBlastFx(r);
   for(var i=0;i<34;i++){
     var side=i%2?1:-1;
@@ -3170,6 +3182,8 @@ function updatePuppetLaunch(p,dt){
   if(o&&o.state!=='ko')p.facing=sign(o.x-p.x)||p.facing;
   if(!l.hit&&master&&o&&o.state!=='ko'&&Math.abs(p.x-o.x)<56&&p.y>o.y-190&&p.y<o.y+16){
     l.hit=true;
+    /* 飞撞的碰撞圈同样撞到炮台。 */
+    damageTurretsCircle(master,o.x,o.y-100,90,12,false);
     var launchHit=applyHit(master,o,{dmg:12,kb:310,hitstun:.42,hitstop:.085,shake:12,idx:2,
       name:'启偶·飞撞',color:'#c78cff',color2:'#ffe1a6',noHitFlash:true},o.x,o.y-100);
     if(launchHit)ouNormalHitFx(master,o,o.x,o.y-100,{idx:2});
@@ -3191,6 +3205,7 @@ function updatePuppetLaunch(p,dt){
       p.facing=landFacing;p.facingOld=landFacing;
     }
     /* 第二段：落地踩击。与飞行撞击各自独立命中，贴身吃两段，落点附近也能被踩中。 */
+    if(master)damageTurretsCircle(master,p.x,GROUND-50,112,8,false);
     if(master&&o&&o.state!=='ko'&&Math.abs(o.x-p.x)<112&&Math.abs(o.y-GROUND)<150){
       var landHit=applyHit(master,o,{dmg:8,kb:190,hitstun:.38,hitstop:.07,shake:10,idx:2,
         name:'启偶·踏地',color:'#c78cff',color2:'#ffe1a6',noHitFlash:true},o.x,GROUND-48);
@@ -3263,6 +3278,7 @@ function puppetRecallStrike(r){
   var f=r.owner,o=other(f);r.hit=true;r.slashT=.24;
   r.slashX1=r.sx;r.slashY1=r.sy;r.slashX2=r.ex;r.slashY2=r.ey;
   /* 丝刃沿傀儡到本体的真实直线展开：地面可横收，空中自然形成斜线。 */
+  damageTurretsLine(f,r.slashX1,r.slashY1,r.slashX2,r.slashY2,50,8,false);
   var dx=r.slashX2-r.slashX1,dy=r.slashY2-r.slashY1,len=Math.hypot(dx,dy)||1;
   if(o&&o.state!=='ko'){
     var px=o.x,py=o.y-96,t=clamp(((px-r.slashX1)*dx+(py-r.slashY1)*dy)/(len*len),0,1);
@@ -3281,6 +3297,8 @@ function puppetRecallStrike(r){
 }
 function puppetReturnBurst(f){
   var o=other(f),x=f.x,y=f.y-100;
+  /* 回体爆发圈内的炮台同样吃这一下。 */
+  damageTurretsCircle(f,x,y,150,6,false);
   /* 时间到与被击毁共用同一次回体爆发：只结算一个 applyHit，不与回收路径共用判定。 */
   ringFx(x,y,f.c.color2,88,.14,4,.70);
   ringFx(x,y,f.c.color,152,.24,5,.64);
@@ -3361,6 +3379,20 @@ function puppetPullHit(th,o){
   var hit=applyHit(f,o,{dmg:10,kb:0,hitstun:.34,hitstop:.065,shake:8,idx:2,
     name:'牵偶·贴缚',color:f.c.color,color2:f.c.color2,noHitFlash:true},o.x,o.y-96);
   if(hit)ouNormalHitFx(f,o,o.x,o.y-96,{idx:2});
+  /* 木偶贴住对手时，贴着对手站位的炮台同样被这记贴缚扫到；
+     已经在这趟抛物路径上吃过伤害的炮台不重复结算。 */
+  if(hit&&o&&o.turrets){
+    th.tuHit=th.tuHit||[];
+    for(var tui3=o.turrets.length-1;tui3>=0;tui3--){
+      var ttu3=o.turrets[tui3];
+      if(!ttu3||ttu3.hp<=0||th.tuHit.indexOf(ttu3)>=0)continue;
+      var tb3=turretBox(ttu3),nx3=clamp(o.x,tb3.x,tb3.x+tb3.w),ny3=clamp(o.y-96,tb3.y,tb3.y+tb3.h);
+      var dx3=o.x-nx3,dy3=o.y-96-ny3;
+      if(dx3*dx3+dy3*dy3<=90*90){
+        damageTurret(o,ttu3,10,f,false);th.tuHit.push(ttu3);
+      }
+    }
+  }
   if(hit&&o.hp>0&&o.state!=='ko'){
     /* 第一段只贴住，第二段才拖拽。防御和霸体照样被位移，但原动作在结束后恢复。 */
     th.phase='latch';th.t=0;th.target=o;th.spin=-th.dir*.22;
@@ -3470,6 +3502,18 @@ function updatePuppetThrows(dt){
           vx:-th.dir*rnd(180,420),vy:rnd(-55,55),g:0,drag:1.6,life:rnd(.10,.22),
           size:rnd(1.3,3.1),color:t===0?'#ffffff':(t===1?f.c.color:f.c.color2),type:'streak'});
       }
+      /* 抛出的木偶本体也是一条扫掠轨迹：路径上的炮台会被撞掉血。 */
+      if(f&&o&&o.turrets){
+        th.tuHit=th.tuHit||[];
+        for(var tui2=o.turrets.length-1;tui2>=0;tui2--){
+          var ttu2=o.turrets[tui2];
+          if(ttu2&&ttu2.hp>0&&th.tuHit.indexOf(ttu2)<0&&
+             turretHitsSegment(ttu2,oldTX,oldTY,th.x,th.y,64)){
+            damageTurret(o,ttu2,10,f,false);
+            th.tuHit.push(ttu2);
+          }
+        }
+      }
       if(o&&o.state!=='ko'&&puppetThrowSweep(o,oldTX,oldTY,th.x,th.y))puppetPullHit(th,o);
       else if(q>=1){th.phase='return';th.t=0;th.rx=th.x;th.ry=th.y;}
     }else if(th.phase==='latch'||th.phase==='yank'){
@@ -3530,6 +3574,8 @@ function ouDashPerform(f){
   ringFx(x1,y1,f.c.color,72,.20,2,.18);ringFx(x2,y2,f.c.color2,88,.22,2,.20);
   sfx('blink',.68);tone(620+st.step*150,.10,'triangle',.035,180);
   var o=other(f);
+  /* 三闪的每一段闪现路径也是攻击轨迹：路径上的炮台吃这一段伤害。 */
+  damageTurretsLine(f,x1,y1,x2,y2,40,4,false);
   if(o&&o.state!=='ko'&&puppetThrowSweep(o,x1,y1,x2,y2)){
     var hit=applyHit(f,o,{dmg:4,kb:38,hitstun:.22,hitstop:.025,shake:3,idx:st.step-1,
       name:'三闪·引丝',color:f.c.color,color2:f.c.color2,noHitFlash:true},o.x,o.y-96);
@@ -3569,6 +3615,8 @@ function ouDashMerge(f,st){
 function ouDashTick(f,st){
   if(!st.merged)return;
   var line=st.merged,o=other(f);st.tickIndex++;
+  /* 连裁的每一跳同样扫过整条丝线上的炮台。 */
+  damageTurretsLine(f,line.x1,line.y1,line.x2,line.y2,40,3,false);
   var dx=line.x2-line.x1,dy=line.y2-line.y1,len=Math.hypot(dx,dy)||1;
   /* 从第一跳到最后一跳都检测完整主线；第三闪方向只决定丝线朝向与正背防御。 */
   if(o&&o.state!=='ko'&&puppetThrowSweep(o,line.x1,line.y1,line.x2,line.y2)){
@@ -3747,6 +3795,8 @@ function updateShiPools(dt){
         bubbleFx(foe.x,foe.y-70,3,'#86b34b','#c2e595',24,95);
         if(foe.hp<=0&&own)KO(foe,own);
       }
+      /* 毒沼对泡在里面的炮台同样每 0.5 秒结算一次。 */
+      if(src)damageTurretsCircle(src,p.x,GROUND-50,p.w*.9,p.dmg*attackScale(src),true);
     }
     /* 沼泽不会自己消失：它只在被 O 引爆时才清掉（见 castEffectShi 的 o 分支） */
   }
@@ -3782,6 +3832,8 @@ function updateShiLink(f,dt){
     f.hp=Math.min(f.maxHp,f.hp+heal);
     addText(o.x+rnd(-12,12),o.y-156,String(dmg),'#9dff3e',19);
     addText(f.x+rnd(-12,12),f.y-176,'+'+heal,'#e8ffb8',18);
+    /* 血契每跳一次，也抽走炮台的血（炮台不叠腐蚀，只吃这一跳伤害）。 */
+    damageTurretsCircle(f,o.x,o.y-96,150,dmg,true);
     /* 这里原本有个 venomFx：它内部画的是 9 段约 120° 的敞口弧，
        落在链中央就是那个「半圆绿色标志」。跳伤的表现交给对手身上的
        腐蚀气泡（那本来就有），链上不再叠一层雾。 */
@@ -3845,6 +3897,7 @@ function castEffectShi(f,o,key,col,col2){
       var emptyDmg=12*attackScale(f);
       o.hp=Math.max(0,o.hp-absorbShield(o,emptyDmg));o.flash=1;
       addText(hx,hy-40,String(emptyDmg),'#9dff3e',22);
+      damageTurretsCircle(f,o.x,o.y-95,220,emptyDmg,true);
       sfx('hit',.6);if(o.hp<=0)KO(o,f);
       toast('★ 溃烂 · 无层可爆');
       return;
@@ -3866,6 +3919,8 @@ function castEffectShi(f,o,key,col,col2){
     o.rot=0;o.rotAcc=0;
     o.hp=Math.max(0,o.hp-absorbShield(o,dmg2));
     o.flash=1;
+    /* 溃烂是以对手为圆心的引爆：同一圈毒爆同样炸到附近的炮台。 */
+    damageTurretsCircle(f,o.x,o.y-95,240,dmg2,true);
     /* 引爆保留旧版完整演出：圆弧毒雾、放射线与逐级扩张的三层光环。 */
     venomBurstFx(hx,hy,60+layers*20,col,col2,.62);
     raysFx(hx,hy,col2,.4);
@@ -4036,7 +4091,11 @@ function sweepVolley(f){
    applyHit 每一梭都会补一刀满配命中演出（刃光 + 大数字 + 屏闪），
    0.25 秒一刀叠十次会把画面糊死。收尾那一梭才交给 applyHit 正规结算。 */
 function sweepHit(f,heavy){
-  var o=other(f);if(!o||o.hp<=0)return;
+  var o=other(f);
+  /* 扫射是前后各 200 的通道：同一片弹雨也扫炮台，不论对手是否在射程内。 */
+  if(heavy)damageTurretsRect(f,f.x-SWEEP_RANGE,GROUND-220,SWEEP_RANGE*2,240,8,false);
+  else damageTurretsRect(f,f.x-SWEEP_RANGE,GROUND-220,SWEEP_RANGE*2,240,SWEEP_DMG*attackScale(f),true);
+  if(!o||o.hp<=0)return;
   if(o.state==='ko'||o.state==='downed'||o.state==='getup')return;
   if(o.state==='flying')return;
   if(o.invuln>0)return;
@@ -4157,14 +4216,19 @@ function drawSweepHud(){
 /* ==================================================================
    硝 · 炮台 / 准星（物件系统）
    ================================================================== */
-/* 炮台挨打。它是物件：不吃硬直、不吃击退、不吃防御，只掉血。 */
-function damageTurret(owner,tu,dmg,att){
+/* 炮台挨打。它是物件：不吃硬直、不吃击退、不吃防御，只掉血。
+   raw=true 表示 dmg 已经是最终伤害（用于不走 applyHit 的直接扣血技能），
+   默认仍按角色倍率 × DMG_MUL 结算，和普攻/技能对对手的伤害口径一致。 */
+function damageTurret(owner,tu,dmg,att,raw){
   if(!tu||tu.hp<=0)return;
+  var base=dmg||6;
   /* 炮台血量是拥有者最大生命的 8%，伤害仍和人一样走 DMG_MUL=4，
      否则一发子弹对人 28、对炮台 7，80 血也要吃 12 发，体感极肉。 */
-  tu.hp=Math.max(0,tu.hp-(dmg||6)*attackScale(att)*DMG_MUL);
+  var amount=raw?Math.max(0,dmg||0):base*attackScale(att)*DMG_MUL;
+  if(amount<=0)return;
+  tu.hp=Math.max(0,tu.hp-amount);
   tu.flash=1;
-  addText(tu.x+rnd(-10,10),tu.y-140,String(Math.round(dmg||6)),'#ffb347',18);
+  addText(tu.x+rnd(-10,10),tu.y-140,String(Math.round(raw?amount:base)),'#ffb347',18);
   burst(tu.x,tu.y-84,'#ffb347',4,240);
   sfx('hit',.35);
   if(tu.hp<=0){
@@ -4185,6 +4249,61 @@ function damageTurret(owner,tu,dmg,att){
     }
     toast('★ 炮台被击毁');
     sfx('boom',.6);
+  }
+}
+/* ---- 所有技能/攻击共用同一套炮台命中判定 ----
+   炮台和角色一样是可被命中的目标：技能打到哪儿，就按同一片范围结算炮台。
+   判定框沿用普攻/投射物的口径（约 76×112），不会因为技能不同而漏掉。 */
+function turretBox(tu){return {x:tu.x-38,y:tu.y-108,w:76,h:112};}
+function damageAllTurrets(att,dmg,raw){
+  var o=other(att);if(!o||!o.turrets)return;
+  for(var i=o.turrets.length-1;i>=0;i--){
+    var tu=o.turrets[i];if(tu&&tu.hp>0)damageTurret(o,tu,dmg,att,raw);
+  }
+}
+function damageTurretsRect(att,x,y,w,h,dmg,raw){
+  var o=other(att);if(!o||!o.turrets)return;
+  var box={x:x,y:y,w:w,h:h};
+  for(var i=o.turrets.length-1;i>=0;i--){
+    var tu=o.turrets[i];if(!tu||tu.hp<=0)continue;
+    if(overlap(box,turretBox(tu)))damageTurret(o,tu,dmg,att,raw);
+  }
+}
+function damageTurretsCircle(att,cx,cy,r,dmg,raw){
+  var o=other(att);if(!o||!o.turrets)return;
+  for(var i=o.turrets.length-1;i>=0;i--){
+    var tu=o.turrets[i];if(!tu||tu.hp<=0)continue;
+    var b=turretBox(tu),nx=clamp(cx,b.x,b.x+b.w),ny=clamp(cy,b.y,b.y+b.h);
+    var dx=cx-nx,dy=cy-ny;
+    if(dx*dx+dy*dy<=r*r)damageTurret(o,tu,dmg,att,raw);
+  }
+}
+/* 线段与轴对齐矩形求交（slab），用于闪现/丝线/雷刃这类路径攻击。 */
+function segRect(x1,y1,x2,y2,rx,ry,rw,rh){
+  var dx=x2-x1,dy=y2-y1,t0=0,t1=1,ta,tb,tmp;
+  if(Math.abs(dx)<1e-8){if(x1<rx||x1>rx+rw)return false;}
+  else{
+    ta=(rx-x1)/dx;tb=(rx+rw-x1)/dx;
+    if(ta>tb){tmp=ta;ta=tb;tb=tmp;}
+    t0=Math.max(t0,ta);t1=Math.min(t1,tb);if(t0>t1)return false;
+  }
+  if(Math.abs(dy)<1e-8){if(y1<ry||y1>ry+rh)return false;}
+  else{
+    ta=(ry-y1)/dy;tb=(ry+rh-y1)/dy;
+    if(ta>tb){tmp=ta;ta=tb;tb=tmp;}
+    t0=Math.max(t0,ta);t1=Math.min(t1,tb);if(t0>t1)return false;
+  }
+  return true;
+}
+function turretHitsSegment(tu,x1,y1,x2,y2,halfW){
+  var b=turretBox(tu);halfW=halfW||0;
+  return segRect(x1,y1,x2,y2,b.x-halfW,b.y-halfW,b.w+halfW*2,b.h+halfW*2);
+}
+function damageTurretsLine(att,x1,y1,x2,y2,halfW,dmg,raw){
+  var o=other(att);if(!o||!o.turrets)return;
+  for(var i=o.turrets.length-1;i>=0;i--){
+    var tu=o.turrets[i];if(!tu||tu.hp<=0)continue;
+    if(turretHitsSegment(tu,x1,y1,x2,y2,halfW))damageTurret(o,tu,dmg,att,raw);
   }
 }
 function turretMuzzle(tu,dir){
@@ -4309,6 +4428,18 @@ function xiaoFire(f){
       vx:-sdir*rnd(60,300)+rnd(-100,100),vy:rnd(-130,90),g:0,drag:1.8,
       life:rnd(.10,.28),size:rnd(1.4,3.8),
       color:Math.random()<.5?'#ffffff':'#ffc56d',type:'streak'});
+  }
+  /* 重狙是沿准星方向的贯穿射击：瞄准圈罩住炮台打正中，弹道穿过炮台打擦伤。 */
+  if(o&&o.turrets&&o.turrets.length){
+    for(var tui=o.turrets.length-1;tui>=0;tui--){
+      var ttu=o.turrets[tui];if(!ttu||ttu.hp<=0)continue;
+      var tb=turretBox(ttu);
+      var gx=ax-clamp(ax,tb.x,tb.x+tb.w),gy=ay-clamp(ay,tb.y,tb.y+tb.h);
+      var aimTurret=(gx*gx+gy*gy)<=34*34;
+      var lineTurret=turretHitsSegment(ttu,tip.x,tip.y,ax,ay,6);
+      if(aimTurret)damageTurret(o,ttu,24,f,false);
+      else if(lineTurret)damageTurret(o,ttu,16,f,false);
+    }
   }
   var hit=0,hx=ax,hy=ay;
   if(o&&o.hp>0&&o.state!=='ko'&&o.state!=='downed'&&o.state!=='getup'){
@@ -4701,6 +4832,8 @@ function castEffectYe(f,o,key,col,col2){
     fieldFx(nx,GROUND-2,118,col,col2,.5);
     scorchFx(nx,GROUND-2,54,col,col2,.5);
     sfx('blink',1);shake=Math.max(shake,10);
+    /* 瞬闪落点同样能斩到炮台；不依赖对手是否可受击。 */
+    if(o)damageTurretsCircle(f,o.x,o.y-95,110,14,false);
     if(o.state!=='ko'&&o.state!=='downed'&&o.state!=='getup'&&o.invuln<=0){
       var mm={dmg:14,kb:250,hitstun:.5,hitstop:.1,shake:15,idx:3,
         name:'瞬闪·突进',color:col,color2:col2};
@@ -4995,12 +5128,15 @@ function yanUFan(f,c,dt){
     }else freezeT=Math.max(freezeT,.022);
     sfx(n===4?'swingHeavy':'swing',n===4?1.15:.9);
     var urel=o?(o.x-f.x)*f.facing:-999;
+    var hm={dmg:7,kb:110,hitstun:.26,hitstop:.05,shake:7,idx:1,noHitFlash:true,
+      name:'焚天·四连斩',color:f.c.color,color2:f.c.color2};
+    if(f.igniteT>0)hm.dmg=Math.round(hm.dmg*1.35);
     if(o&&urel>uLo&&urel<uHi&&Math.abs(o.y-f.y)<198){
-      var hm={dmg:7,kb:110,hitstun:.26,hitstop:.05,shake:7,idx:1,noHitFlash:true,
-        name:'焚天·四连斩',color:f.c.color,color2:f.c.color2};
-      if(f.igniteT>0)hm.dmg=Math.round(hm.dmg*1.35);
       applyHit(f,o,hm,f.x+f.facing*Math.min(urel,uHi),o.y-100);
     }
+    /* 每一刀的实际挥砍范围都覆盖炮台，不论对手是否站在这一刀里。 */
+    var hxL=f.x+f.facing*uLo,hxR=f.x+f.facing*uHi;
+    damageTurretsRect(f,Math.min(hxL,hxR),GROUND-220,Math.abs(hxR-hxL),240,hm.dmg,false);
     c.hits=n;
   }
   if(c.t>=c.s.dur){f.state='idle';f.cast=null;f.stateT=0;armStageCooldown(f,'u');}
@@ -5070,9 +5206,11 @@ function updateYanWaves(dt){
       var sweepFrom=w.sweepX===undefined?prevX:w.sweepX;
       var sweepLo=Math.min(sweepFrom,w.x)-118,sweepHi=Math.max(sweepFrom,w.x)+118;
       w.sweepX=w.x;
+      var d=Math.round(w.dmg*(w.phase==='fast'?1.6:1)*(own.igniteT>0?1.5:1));
+      /* 焰气扫过的整段地面同样灼烧炮台，不要求对手也在这一格里。 */
+      damageTurretsRect(own,sweepLo,GROUND-220,sweepHi-sweepLo,240,d,false);
       if(o&&o.state!=='ko'&&o.state!=='downed'&&o.state!=='getup'&&o.invuln<=0&&
          o.x>=sweepLo&&o.x<=sweepHi&&o.state!=='flying'){
-        var d=Math.round(w.dmg*(w.phase==='fast'?1.6:1)*(own.igniteT>0?1.5:1));
         /* 二段爆冲只加伤害，不再附带眩晕：
            炎的控制应该来自「四连斩的霸体压制」，而不是一道飞行的气。 */
         applyHit(own,o,{dmg:d,kb:60,hitstun:.16,hitstop:.03,shake:4,idx:1,noHitFlash:true,
@@ -5912,6 +6050,17 @@ function boltStrike(f,m){
      整个画面的电线，跟天上劈下来的雷撞在一起，谁主谁次完全分不清。 */
   chainFx(hand.x,hand.y,hand.x+(sign(tx-hand.x)||f.facing)*(58+Math.abs(tx-hand.x)*.06),hand.y-52,col2,.22);
   boltFx(tx,ty2,col2,col,big?1.35:(fin?.95:.88),big?.46:(fin?.34:.30));
+  /* 夜的落雷把炮台也当成落雷目标：每座在射程内的炮台都独立劈一道雷。
+     不再要求炮台必须和对手重叠；对手跳开/换位后，炮台照样会被雷劈。 */
+  if(o&&o.turrets){
+    for(var tui=o.turrets.length-1;tui>=0;tui--){
+      var ttu=o.turrets[tui];
+      if(!ttu||ttu.hp<=0)continue;
+      if(Math.abs(ttu.x-f.x)>maxR)continue;
+      boltFx(ttu.x,ttu.y-96,col2,col,big?.82:.66,.18);
+      damageTurret(o,ttu,m.dmg||6,f,false);
+    }
+  }
   if(!inRange){
     /* 够不着：雷砸在射程边缘的地上，只有一圈余波和碎石，不结算伤害 */
     scorchFx(tx,GROUND,44,col2,col,.38);
@@ -6739,6 +6888,7 @@ function updateFighterBody(f,dt){
         sfx('hit');
         if(f.hp<=0&&psrc)KO(f,psrc);
       }
+      if(psrc&&pdmg>0)damageTurretsCircle(psrc,f.x,GROUND-70,150,pdmg,true);
       f.pullDmg=0;f.pullSrc=null;
       if(f.keepGuard){
         /* 防御中被拽：人被扯到面前了，但盾没散 —— 回 guard，不进受击。
@@ -7034,6 +7184,21 @@ function crystalRainFx(f,o,col,col2){
       life:3.0,dmg:3,kb:40,hitstun:.17,hitstop:.03,shake:3,guardCost:3,
       delay:lead?i*.014:(.06+(i-8)*.038),color:col,color2:col2});
   }
+  /* 炮台也是天坠的落点：为每座炮台补几根冰棱，直接瞄准它的站位。 */
+  if(o&&o.turrets&&o.turrets.length){
+    var tmax=Math.min(o.turrets.length,3);
+    for(var ti=0;ti<tmax;ti++){
+      var tu=o.turrets[ti];if(!tu||tu.hp<=0)continue;
+      for(var k=0;k<4;k++){
+        var tx0=clamp(tu.x+rnd(-64,64),56,W-56);
+        var ty0=-100-rnd(0,260),tvy=rnd(760,960),tg=200;
+        var tfl=Math.max(.32,(GROUND-ty0)/tvy);
+        rainProj(f,tx0,ty0,{vx:(clamp(tu.x+rnd(-16,16),56,W-56)-tx0)/tfl,vy:tvy,grav:tg,
+          r:rnd(11,17),life:3.0,dmg:3,kb:40,hitstun:.17,hitstop:.03,shake:3,guardCost:3,
+          delay:.05+k*.05+ti*.02,color:col,color2:col2});
+      }
+    }
+  }
 }
 /* 落点预兆：一条很淡的竖直光带（只在起手瞬间出现） */
 
@@ -7114,6 +7279,22 @@ function updateProjs(dt){
       if(Math.random()<.65)P({x:p.x-p.vx*.018,y:p.y+5,vx:-p.vx*.08,
         vy:rnd(-15,35),g:220,drag:1.2,life:rnd(.14,.28),size:rnd(1.6,3.2),
         color:'#9dcc60',type:'bubble',add:false});
+      /* 毒瓶的抛物线分支绕过了通用弹体判定：这里先让它像撞人一样撞炮台。 */
+      if(vo&&vo.turrets&&vo.hp>0){
+        var flaskHitTurret=false;
+        for(var fti=vo.turrets.length-1;fti>=0;fti--){
+          var ftu=vo.turrets[fti];
+          if(!ftu||ftu.hp<=0)continue;
+          if(Math.abs(p.x-ftu.x)<38+p.r&&p.y>ftu.y-116-p.r&&p.y<ftu.y+8+p.r){
+            damageTurret(vo,ftu,p.dmg||6,va,false);
+            shiVenomSplash(va,ftu.x);
+            projs.splice(i,1);
+            flaskHitTurret=true;
+            break;
+          }
+        }
+        if(flaskHitTurret)continue;
+      }
       if(va&&vo&&projHitTest(p,vo)){
         applyHit(va,vo,{dmg:p.dmg,kb:p.kb,hitstun:p.hitstun,hitstop:p.hitstop,
           shake:p.shake,idx:1,name:'瘴·掷',color:p.color,color2:p.color2,ranged:true},p.x,p.y);
@@ -7228,13 +7409,16 @@ function updateProjs(dt){
     /* 炮台也要吃子弹：以前投射物只和「人」判定，所以步枪弹、冰棱、
        火球都能从炮台里穿过去。这里先扫一遍对手的炮台，
        命中就结算并消耗这颗弹（不能同一发同时打人和炮台）。 */
-    if(!p.hit&&att&&o&&o.turrets){
+    if((!p.hit||p.kind==='rain')&&!p.turretHit&&att&&o&&o.turrets){
       for(var pt=0;pt<o.turrets.length;pt++){
         var ptu=o.turrets[pt];
         if(!ptu||ptu.hp<=0)continue;
         if(Math.abs(p.x-ptu.x)<38+p.r&&p.y>ptu.y-116-p.r&&p.y<ptu.y+8+p.r){
           damageTurret(o,ptu,p.dmg||6,att);
-          p.hit=1;p.life=0;
+          /* 冰棱命中对手后仍继续下落（不消失），所以它同样能穿过炮台；
+             每根冰棱对同一座炮台只结算一次。其他弹体命中炮台即消耗。 */
+          if(p.kind==='rain'){p.turretHit=1;}
+          else{p.hit=1;p.life=0;}
           break;
         }
       }
@@ -7567,7 +7751,7 @@ function spawnBoomerang(f){
   /* speed：去程与回程共用的固定速度（匀速，不加速也不减速） */
   var b={owner:f.side,src:f,x:f.x+dir*50,y:f.y-96,vx:dir*SPD,dir:dir,speed:SPD,
     baseY:f.y-96,phase:'out',t:0,life:7.5,r:28,spin:0,hit:false,active:true,
-    color:col,color2:col2,trail:[],edge:dir>0?W-112:112,startX:f.x};
+    color:col,color2:col2,trail:[],edge:dir>0?W-112:112,startX:f.x,ttick:0};
   boomerangs.push(b);f.anchor=b;
   slashFx(f.x+dir*52,f.y-95,88,-1.3,1.3,col,10,.22);
   fieldFx(f.x,GROUND-2,124,col,col2,.38);
@@ -7585,6 +7769,7 @@ function updateBoomerangs(dt){
     FX_OWNER=own;
     b.t+=dt;b.life-=dt;b.spin+=dt*26;
     if(b.tick>0)b.tick-=dt;   /* 接触伤害的节拍 */
+    if(b.ttick>0)b.ttick-=dt; /* 炮台接触节拍（与对手独立） */
     b.trail.push({x:b.x,y:b.y});if(b.trail.length>14)b.trail.shift();
     if(b.phase==='out'){
       /* 去程：匀慢速直线推进，全程同一速度 */
@@ -7646,6 +7831,22 @@ function updateBoomerangs(dt){
       boltFx(b.x,b.y,b.color2,b.color,onBack?.78:.5,.26);
       chainFx(b.x-46,b.y,b.x+46,b.y,b.color2,onBack?.28:.18);
       sfx('hit');
+    }
+    /* 雷刃飞过炮台时按同一节拍切割炮台；即使对手不在旁边也能命中。 */
+    if(!(b.ttick>0)&&own&&o&&o.turrets){
+      var onBackT=(b.phase==='back'),anyTurret=false;
+      for(var ti2=o.turrets.length-1;ti2>=0;ti2--){
+        var ttu2=o.turrets[ti2];
+        if(!ttu2||ttu2.hp<=0)continue;
+        if(Math.abs(b.x-ttu2.x)<b.r+38&&Math.abs(b.y-(ttu2.y-54))<118){
+          damageTurret(o,ttu2,onBackT?8:6,own,false);anyTurret=true;
+        }
+      }
+      if(anyTurret){
+        b.ttick=.1;
+        burst(b.x,b.y,b.color2,onBackT?12:9,onBackT?320:260);
+        sfx('hit',.45);
+      }
     }
     if(b.life<=0||!own||own.state==='ko'){
       if(own&&own.anchor===b){
@@ -7882,6 +8083,17 @@ function blinkToBoomerang(f){
       var mm={dmg:Math.round(11*(1-.5*(d/220))),kb:240,hitstun:.46,hitstop:.09,
         shake:14,idx:2,name:'雷刃·爆',color:col,color2:col2};
       applyHit(f,o,mm,o.x,o.y-95);
+    }
+  }
+  /* 瞬移路线与落点雷爆同样覆盖炮台：路径上的吃 14，爆心 220 内的按距离衰减。 */
+  if(o&&o.turrets&&o.turrets.length){
+    var hyb=f.y-95,loB=Math.min(ox,nx),hiB=Math.max(ox,nx);
+    for(var ti3=o.turrets.length-1;ti3>=0;ti3--){
+      var ttu3=o.turrets[ti3];if(!ttu3||ttu3.hp<=0)continue;
+      var onPathT=(hiB-loB>60)&&turretHitsSegment(ttu3,ox,hyb,nx,hyb,34);
+      var distT=Math.abs(ttu3.x-nx);
+      if(onPathT)damageTurret(o,ttu3,14,f,false);
+      else if(distT<220)damageTurret(o,ttu3,Math.round(11*(1-.5*(distT/220))),f,false);
     }
   }
   b.active=false;f.anchor=null;armStageCooldown(f,'o');
